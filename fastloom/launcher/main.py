@@ -1,15 +1,19 @@
 import logging
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import lru_cache
 from logging import Logger
+from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI
+from fastapi._form_limits import _FormLimits
 from starlette.middleware.cors import CORSMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
+from fastloom.extras import HTTPX_INSTALLED
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -23,9 +27,12 @@ from fastloom.logging.lifehooks import setup_logging
 from fastloom.logging.settings import LoggingSettings
 from fastloom.mcp.lifehooks import get_mcp_asgi, mcp_lifespan
 from fastloom.mcp.settings import MCPSettings
-from fastloom.monitoring import InitMonitoring
+from fastloom.monitoring import InitMonitoring, build_fastapi_telemetry
 from fastloom.observability.settings import ObservabilitySettings
-from fastloom.settings.base import FastAPISettings
+from fastloom.settings.base import (
+    FastAPISettings,
+    FormLimitsConfig,
+)
 from fastloom.signals.kafka.depends import KafkaSubscriber
 from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.signals.lifehooks import init_streams
@@ -39,8 +46,36 @@ from fastloom.tenant.settings import ConfigAlias as Configs
 logger: Logger = logging.getLogger(__name__)
 
 
+class RootPathMiddleware:
+    def __init__(self, app: ASGIApp, root_path: str) -> None:
+        self.app = app
+        self.root_path = root_path
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] in ("http", "websocket") and not scope.get(
+            "root_path"
+        ):
+            scope["root_path"] = self.root_path
+        await self.app(scope, receive, send)
+
+
+def _build_form_limits(config: FormLimitsConfig | None) -> _FormLimits | None:
+    if config is None:
+        return None
+    limits: _FormLimits = {}
+    if config.max_fields is not None:
+        limits["max_fields"] = config.max_fields
+    if config.max_files is not None:
+        limits["max_files"] = config.max_files
+    if config.max_part_size is not None:
+        limits["max_part_size"] = config.max_part_size
+    return limits
+
+
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[dict[str, Any], None]:
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
@@ -50,7 +85,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await Migrator().run()
 
-    yield
+    async with AsyncExitStack() as stack:
+        state: dict[str, Any] = {}
+        if HTTPX_INSTALLED:
+            import httpx
+
+            state["iam_client"] = await stack.enter_async_context(
+                httpx.AsyncClient()
+            )
+        yield state
 
 
 @lru_cache
@@ -64,9 +107,10 @@ def app():
     if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)
     fastapi_settings = Configs[FastAPISettings].general
+    obs_settings = Configs[ObservabilitySettings].general
 
     with InitMonitoring(
-        Configs[ObservabilitySettings].general,
+        obs_settings,
         instruments=service_app.additional_instruments,
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
@@ -75,8 +119,13 @@ def app():
                 *(lifespans + [service_app.lifespan_fn])
             ),
             title=fastapi_settings.PROJECT_NAME,
-            dependencies=[Depends(get_language)],
-            root_path=fastapi_settings.API_PREFIX,
+            dependencies=[Depends(get_language), *service_app.dependencies],
+            telemetry=build_fastapi_telemetry(
+                fastapi_settings,
+                enabled=bool(int(obs_settings.OTEL_ENABLED)),
+            ),
+            max_body_size=fastapi_settings.MAX_BODY_SIZE,
+            form_limits=_build_form_limits(fastapi_settings.FORM_LIMITS),
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
@@ -113,7 +162,11 @@ def app():
             app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
             app.include_router(KafkaSubscriber.router)
-        monitor.instrument(app, Configs[FastAPISettings].general)
+        if fastapi_settings.API_PREFIX:
+            app.add_middleware(
+                RootPathMiddleware, root_path=fastapi_settings.API_PREFIX
+            )
+        monitor.instrument(app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
     return app
@@ -121,11 +174,12 @@ def app():
 
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
+    launcher_settings = Configs[LauncherSettings].general
     uvicorn.run(
         app=f"{__name__}:app",
-        host=Configs[LauncherSettings].general.APP_HOST,
-        port=Configs[LauncherSettings].general.APP_PORT,
-        reload=Configs[LauncherSettings].general.DEBUG,
-        workers=Configs[LauncherSettings].general.WORKERS,
+        host=launcher_settings.APP_HOST,
+        port=launcher_settings.APP_PORT,
+        reload=launcher_settings.DEBUG,
+        workers=launcher_settings.WORKERS,
         factory=True,
     )

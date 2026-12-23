@@ -8,6 +8,8 @@ Logfire + OpenTelemetry + Sentry, configured from a single settings mixin. Instr
 - `fastloom.monitoring.Instruments` — enum of supported integrations (`REDIS`, `CELERY`, `RABBIT`, `HTTPX`, `REQUESTS`, `METRICS`, `MONGODB`, `PYDANTIC`, `PYDANTIC_AI`, `OPENAI`). Kafka is absent on purpose — it is traced by a FastStream middleware, see [Signals](signals.md#telemetry).
 - `fastloom.monitoring.infer_instruments` — auto-picks instruments based on `Settings` mixins.
 - `fastloom.monitoring.SuppressOtelForPathsMiddleware` — disables instrumentation on regex-matched paths.
+- `fastloom.monitoring.UserSpanAttributesMiddleware` — attaches `username`, `user_id`, `tenant` from Bearer JWTs onto the active HTTP/WebSocket span.
+- `fastloom.monitoring.build_fastapi_telemetry` — builds the `TelemetryConfig` passed to `FastAPI(telemetry=...)`.
 - `fastloom.monitoring.instrument_*` — per-integration helpers (`instrument_fastapi`, `instrument_httpx`, etc.).
 - `fastloom.observability.settings.ObservabilitySettings` — knobs documented below.
 - `fastloom.observability.settings.OtelConfig` — env-backed OTel exporter config.
@@ -80,14 +82,15 @@ app = App(
 
 `logfire.SamplingOptions` is passed straight into `logfire.configure(sampling=...)`. Use a head-based parent sampler when you want to make sampling decisions before a span is created.
 
-## FastAPI hooks
+## FastAPI telemetry
 
-`instrument_fastapi` attaches two hooks:
+HTTP and WebSocket spans, request metrics, validation/exception logs, and operation spans (`fastapi.dependencies`, `fastapi.endpoint`, `fastapi.serialization`, `fastapi.background_task`) are provided by FastAPI's native OpenTelemetry support (`FastAPI(telemetry=build_fastapi_telemetry(...))`), reusing the global providers configured by `logfire.configure(...)` with `auto_configure=False`.
 
-- `_server_request_hook` — if the request carries a bearer token, parses it and attaches `username`, `user_id`, `tenant` attributes to the active span.
+`instrument_fastapi` adds three things on top:
+
+- `UserSpanAttributesMiddleware` — if the HTTP or WebSocket request carries a bearer token, parses it and attaches `username`, `user_id`, `tenant` attributes to the active span.
+- `SuppressOtelForPathsMiddleware` — sets `_SUPPRESS_INSTRUMENTATION_KEY` for paths matching `FastAPISettings.EXCLUDED_ENDPOINTS` so downstream DB/Redis/HTTP spans inside excluded endpoints (like `/healthcheck`) are suppressed alongside FastAPI's own `telemetry["exclude"]`.
 - A custom `StarletteHTTPException` handler records the status text on the span and returns a JSON `{"detail": ...}` body.
-
-It also passes `excluded_urls` from `FastAPISettings.EXCLUDED_ENDPOINTS`.
 
 ## Suppressing paths
 

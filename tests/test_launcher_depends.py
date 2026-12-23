@@ -11,7 +11,7 @@ def _build_app() -> TestClient:
     configs.general = FastAPISettings(PROJECT_NAME="my_service")
     Configs.bind(configs)
 
-    app = FastAPI(root_path="/api/my_service")
+    app = FastAPI()
     router = APIRouter(dependencies=[Depends(reject_external)])
 
     @router.get("/ping")
@@ -19,7 +19,9 @@ def _build_app() -> TestClient:
         return {"status": "ok"}
 
     app.include_router(router)
-    return TestClient(app, base_url="http://testserver")
+    return TestClient(
+        app, base_url="http://testserver", root_path="/api/my_service"
+    )
 
 
 def test_reject_external_allows_bare_path():

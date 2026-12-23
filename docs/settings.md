@@ -5,7 +5,7 @@ Fastloom centralizes settings access via `Configs`, a class-level singleton alia
 **Symbols at a glance**
 
 - `fastloom.tenant.settings.Configs` / `ConfigAlias` — the singleton (generic over `Settings`, `TenantSettings`).
-- `fastloom.settings.base.ProjectSettings`, `FastAPISettings`, `MonitoringSettings`.
+- `fastloom.settings.base.ProjectSettings`, `FastAPISettings`, `FormLimitsConfig`, `MonitoringSettings`.
 - `fastloom.settings.general.BaseGeneralSettings` — bundle of `IAMSettings + LoggingSettings + MonitoringSettings + FastAPISettings`.
 - `fastloom.settings.utils.pydantic_env_or_default`, `get_env_or_err` — env-var helpers.
 - `fastloom.tenant.utils.load_settings`, `DEFAULT_CONFIG_KEY`, `TENANT_FILE_NAME` — YAML loader internals.
@@ -57,7 +57,7 @@ TC: type[Configs[Settings, TenantSettings]] = Configs
 | `IAMSettings` | OIDC + OAuth2 + introspection knobs (see [auth.md](auth.md)) |
 | `LoggingSettings` | structured logging config |
 | `MonitoringSettings` | `PROJECT_NAME`, `ENVIRONMENT` |
-| `FastAPISettings` | `DEBUG`, `DOCS_ENABLED`, `EXCLUDED_ENDPOINTS`, computed `API_PREFIX` |
+| `FastAPISettings` | `DEBUG`, `DOCS_ENABLED`, `EXCLUDED_ENDPOINTS`, `MAX_BODY_SIZE`, `FORM_LIMITS`, computed `API_PREFIX` |
 
 `PROJECT_NAME` defaults to the name read from the caller's `pyproject.toml` (via `infer_project_name()` in `fastloom/meta.py`), so most services don't need to set it explicitly.
 

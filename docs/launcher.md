@@ -44,12 +44,13 @@ App(
     additional_instruments: list[Callable] = [],
     lifespan_fn: Lifespan = default_lifespan(),
     exception_handlers: list[tuple[int | type[Exception], handler]] = [],
+    dependencies: list[Dependency] = [],
     otel_sampling: logfire.SamplingOptions | None = None,
     cache_healthcheck: bool = False,
 )
 ```
 
-- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered bare via `include_router(router, prefix=prefix, tags=[openapi_tag])`. Routes are **not** prefixed with `API_PREFIX`; the FastAPI instance is built with `root_path=API_PREFIX` instead, so the same bare route is reachable both directly (`/prefix/...`) and via the `API_PREFIX`-prefixed path a gateway like Envoy forwards (`/api/<PROJECT_NAME>/prefix/...`).
+- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered bare via `include_router(router, prefix=prefix, tags=[openapi_tag])`. Routes are **not** prefixed with `API_PREFIX`; `RootPathMiddleware` sets `scope["root_path"] = API_PREFIX` instead (without uvicorn's `--root-path` prefix prepending or the deprecated `FastAPI(root_path=...)` arg), so the same bare route is reachable both directly (`/prefix/...`) and via the `API_PREFIX`-prefixed path a gateway like Envoy forwards (`/api/<PROJECT_NAME>/prefix/...`).
 - **`mounts`** — sub-ASGI apps to mount. Tuple is `(path, app)` or `(path, app, name)`.
 - **`models_module`** — a package whose submodules each contain `beanie.Document` / `View` / `UnionDoc` subclasses. The launcher walks it via `pkgutil.iter_modules` and registers everything for Beanie.
 - **`models`** — explicit list; takes precedence over `models_module`.
@@ -58,6 +59,7 @@ App(
 - **`additional_instruments`** — extra OpenTelemetry instrumentation callables run inside `InitMonitoring`. Use this for service-specific instruments like `instrument_asyncpg`.
 - **`lifespan_fn`** — your service's lifespan. The launcher composes it with the library's internal lifespan(s) via `combine_lifespans` (LIFO entry/exit).
 - **`exception_handlers`** — list of `(exc_class_or_status_code, handler)` pairs. `CustomI18NException` is registered automatically.
+- **`dependencies`** — app-wide FastAPI dependencies (`Depends(...)`, including `scope="lifespan"`, or `Annotated` dependency aliases), appended after the built-in `get_language` dependency.
 - **`otel_sampling`** — override OTel sampling via `logfire.SamplingOptions` (e.g. parent-based with a custom sampler).
 - **`cache_healthcheck`** — when `True`, adds a Redis healthcheck handler.
 
@@ -72,9 +74,9 @@ App(
 3. If `Settings` inherits `RabbitmqSettings`, construct `RabbitSubscriber(...)` **before** monitoring — so aio-pika instrumentation can attach.
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
-6. Build the FastAPI instance with `root_path=API_PREFIX` (bare `docs_url`, `openapi_url`, OAuth2 redirect — reachable both directly and under `API_PREFIX`).
-7. Register CORS, exception handlers, healthcheck routes, system endpoints, then user routes, mounts, MCP mount, RabbitSubscriber router.
-8. Call `monitor.instrument(app, …)` **last** — FastAPI instrumentation must run after all middlewares and routes are bound, or it will miss them.
+6. Build the FastAPI instance with native OpenTelemetry config (`build_fastapi_telemetry`), `max_body_size`, `form_limits`, and app-level dependencies (`get_language` + `App.dependencies`). `RootPathMiddleware` sets `scope["root_path"] = API_PREFIX` on incoming requests when not already provided by the ASGI server.
+7. Register CORS, exception handlers, healthcheck routes, system endpoints, then user routes, mounts, MCP mount, RabbitSubscriber/KafkaSubscriber routers.
+8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.
 

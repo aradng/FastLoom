@@ -105,7 +105,7 @@ async def public(
     return {"authenticated": claims is not None}
 ```
 
-Routes that don't depend on `get_claims` are unauthenticated by default — `TC.auth` doesn't apply globally.
+Routes that don't depend on `get_claims` are unauthenticated by default — `TC.auth` doesn't apply globally. Both `JWTAuth` and `OptionalJWTAuth` accept `HTTPConnection`, so they work on WebSocket routes as well as HTTP routes.
 
 ## `UserClaims` shape
 
@@ -157,7 +157,7 @@ When `INTROSPECT=True` or `ACL=True`, the configured sidecar receives:
 - `POST {IAM_SIDECAR_URL}/introspect`, body `{"token": "..."}` → `{"active": true|false}`.
 - `POST {IAM_SIDECAR_URL}/acl`, body `{"token": "...", "endpoint": "/api/...", "method": "GET"}` → JSON truthy/falsy.
 
-Both calls use `httpx.AsyncClient` with default timeouts. Non-200 responses become `HTTPException(403)`. Failures inside the sidecar (e.g. policy engine down, IAM unreachable) propagate to the caller as 403 — fail-closed.
+Both calls reuse a shared lifespan-scoped `httpx.AsyncClient` (`connection.state.iam_client`) opened by the launcher and closed on shutdown, falling back to a per-call client when no lifespan state is present (such as unit tests that don't enter `TestClient` as a context manager). Non-200 responses become `HTTPException(403)`. Failures inside the sidecar (e.g. policy engine down, IAM unreachable) propagate to the caller as 403 — fail-closed.
 
 For local development you can run the full stack (Casdoor or Keycloak + sidecar) with the compose file shipped by the IAM project. If you set `INTROSPECT=False` and `ACL=False`, fastloom skips the sidecar entirely and parses the JWT's claims **without verifying the signature** — only acceptable when the network path to the service is otherwise trusted.
 

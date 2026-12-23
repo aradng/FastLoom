@@ -95,9 +95,14 @@ def route_key(route: Route) -> str:
 
 def pattern(route: Route) -> str:
     try:
-        return compile_path(route.path)[0].pattern
+        compiled = compile_path(route.path)[0].pattern
     except AssertionError as e:
         raise PolicySourceError(f"{route.path}: {e}") from e
+    return (
+        compiled.removesuffix(r"\Z") + "$"
+        if compiled.endswith(r"\Z")
+        else compiled
+    )
 
 
 def table(name: str, entries: Iterable[tuple[str, str]]) -> str:

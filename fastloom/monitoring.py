@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, MutableMapping, Sequence
 from enum import Enum, member
 from os import getenv
 from typing import TYPE_CHECKING, Any
@@ -37,6 +37,7 @@ from fastloom.tenant.protocols import TenantMonitoringSchema
 if TYPE_CHECKING:
     with contextlib.suppress(ImportError):
         from fastapi import FastAPI
+        from fastapi.telemetry import TelemetryConfig
 
 if not TYPE_CHECKING:
     try:
@@ -128,7 +129,7 @@ class SuppressOtelForPathsMiddleware:
         self.patterns = [re.compile(p) for p in patterns]
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
+        if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
 
         path = scope.get("path", "")
@@ -143,39 +144,64 @@ class SuppressOtelForPathsMiddleware:
             detach(token)
 
 
+class UserSpanAttributesMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            from fastapi.security.utils import get_authorization_scheme_param
+
+            span = trace.get_current_span()
+            if (
+                span.is_recording()
+                and (auth_header := _get_authorization_header(scope))
+                is not None
+            ):
+                scheme, param = get_authorization_scheme_param(auth_header)
+                if scheme.lower() == "bearer":
+                    _set_user_attributes_to_span(span, param)
+        return await self.app(scope, receive, send)
+
+
+def build_fastapi_telemetry(
+    settings: FastAPISettings | None = None, *, enabled: bool = True
+) -> "TelemetryConfig":
+    if not enabled:
+        return {
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "auto_configure": False,
+        }
+
+    telemetry: TelemetryConfig = {
+        "auto_configure": False,
+        "meter_provider": metrics.get_meter_provider(),
+    }
+    if settings is not None and settings.EXCLUDED_ENDPOINTS:
+        patterns = tuple(re.compile(p) for p in settings.EXCLUDED_ENDPOINTS)
+
+        def _is_excluded(scope: MutableMapping[str, Any]) -> bool:
+            if scope.get("type") not in ("http", "websocket"):
+                return False
+            path = str(scope.get("path", ""))
+            return any(pattern.search(path) for pattern in patterns)
+
+        telemetry["exclude"] = _is_excluded
+    return telemetry
+
+
 def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
     from fastapi.responses import PlainTextResponse
-    from fastapi.security.utils import get_authorization_scheme_param
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
-    def _server_request_hook(span: Span, scope: dict):
-        if (
-            span
-            and span.is_recording()
-            and (auth_header := _get_authorization_header(scope))
-        ):
-            scheme, param = get_authorization_scheme_param(auth_header)
-            if scheme.lower() != "bearer":
-                return
-            _set_user_attributes_to_span(span, param)
-
-    def _client_response_hook(span: Span, scope: dict, message: dict):
-        if span and span.is_recording():
-            ...
-
-    if settings and settings.EXCLUDED_ENDPOINTS:
+    app.add_middleware(UserSpanAttributesMiddleware)
+    if settings is not None and settings.EXCLUDED_ENDPOINTS:
         app.add_middleware(
             SuppressOtelForPathsMiddleware,
             patterns=settings.EXCLUDED_ENDPOINTS,
         )
-
-    logfire.instrument_fastapi(
-        app,
-        server_request_hook=_server_request_hook,
-        client_response_hook=_client_response_hook,
-        meter_provider=metrics.get_meter_provider(),
-        excluded_urls=settings.EXCLUDED_ENDPOINTS if settings else None,
-    )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request, exc: StarletteHTTPException):

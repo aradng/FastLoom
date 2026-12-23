@@ -1453,3 +1453,31 @@ def test_each_route_pattern_matches_the_paths_it_answers(tmp_path: Path):
 
     tested = opa(tmp_path, "test", "policy")
     assert tested.returncode == 0, tested.stdout
+
+
+def test_router_frontend_emits_get_and_head_routes(tmp_path: Path):
+    root = write(
+        tmp_path,
+        {
+            **FILES,
+            "shop/api/hooks.py": """
+                from fastapi import APIRouter
+
+                router = APIRouter()
+                router.frontend("/ui", directory="dist")
+                router.frontend("/", directory="dist")
+            """,
+        },
+    )
+
+    found = read(root)
+    assert ("GET", "/api/shop/ui/{path:path}") in found
+    assert ("HEAD", "/api/shop/ui/{path:path}") in found
+    assert ("GET", "/api/shop/{path:path}") in found
+    assert ("HEAD", "/api/shop/{path:path}") in found
+
+
+def test_pattern_uses_re2_end_anchor():
+    assert rego.pattern(Route(method="GET", path="/api/shop/items/{id}")) == (
+        "^/api/shop/items/(?P<id>[^/]+)$"
+    )
