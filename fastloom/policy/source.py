@@ -40,7 +40,6 @@ ROUTER_METHODS = frozenset(
         *ROUTE_METHODS,
         *UNREADABLE_ROUTER_CALLS,
         "api_route",
-        "frontend",
         "include_router",
     }
 )
@@ -400,15 +399,6 @@ class ServiceSource:
                     base + self.string(module, keyword(call, "prefix")),
                     (*chain, router),
                 )
-                continue
-            if found.attr == "frontend":
-                joined = (
-                    self.api_prefix
-                    + base
-                    + self.string(module, self.required(module, call, "path"))
-                ).rstrip("/")
-                for method in (HTTPMethod.GET, HTTPMethod.HEAD):
-                    yield Route(method=method, path=f"{joined}/{{path:path}}")
                 continue
             path = (
                 self.api_prefix

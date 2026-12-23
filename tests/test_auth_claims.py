@@ -1,13 +1,12 @@
-from contextlib import asynccontextmanager
 from typing import Annotated
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 
-from fastloom.auth.depends import JWTAuth, OptionalJWTAuth
+from fastloom.auth import depends as auth_depends
+from fastloom.auth.depends import OptionalJWTAuth
 from fastloom.auth.schemas import UserClaims
 from fastloom.auth.settings import IAMSettings
 from fastloom.test.utils import generate_token
@@ -32,46 +31,34 @@ def test_user_claims_sid_is_optional(
     assert UserClaims.model_validate({**CLAIMS, **extra}).sid == sid
 
 
-def test_jwt_auth_supports_websockets_and_lifespan_client() -> None:
+def test_jwt_auth_supports_websockets(monkeypatch) -> None:
     settings = IAMSettings(
         OIDC_URL="https://auth.example.com/.well-known/openid-configuration",
         IAM_SIDECAR_URL="http://iam.local",
         INTROSPECT=True,
         ACL=True,
     )
-    auth = JWTAuth(settings)
-    optional_auth = OptionalJWTAuth(settings)
-    seen_requests: list[tuple[str, dict[str, object]]] = []
+    seen: list[tuple[str, dict[str, object]]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        body = httpx.Response(200, content=request.content).json()
         path = "/" + request.url.path.lstrip("/")
-        seen_requests.append((path, body))
-        if path == "/introspect":
-            return httpx.Response(200, json={"active": True})
-        return httpx.Response(200, json=True)
+        seen.append(
+            (path, httpx.Response(200, content=request.content).json())
+        )
+        return httpx.Response(
+            200, json={"active": True} if path == "/introspect" else True
+        )
 
-    shared_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(auth_depends, "get_iam_client", lambda: client)
 
-    @asynccontextmanager
-    async def lifespan(_: FastAPI):
-        async with shared_client:
-            yield {"iam_client": shared_client}
-
-    app = FastAPI(lifespan=lifespan)
-
-    @app.get("/me")
-    async def me(
-        claims: Annotated[UserClaims, Depends(auth.get_claims)],
-    ) -> dict[str, str]:
-        return {"username": claims.username}
+    auth = OptionalJWTAuth(settings)
+    app = FastAPI()
 
     @app.websocket("/ws")
     async def ws_route(
         ws: WebSocket,
-        claims: Annotated[
-            UserClaims | None, Depends(optional_auth.get_claims)
-        ],
+        claims: Annotated[UserClaims | None, Depends(auth.get_claims)],
     ) -> None:
         await ws.accept()
         await ws.send_json(
@@ -80,51 +67,11 @@ def test_jwt_auth_supports_websockets_and_lifespan_client() -> None:
         await ws.close()
 
     token = generate_token(UserClaims.model_validate(CLAIMS).model_dump_json())
+    with TestClient(app).websocket_connect(
+        "/ws", headers={"Authorization": f"Bearer {token}"}
+    ) as ws:
+        assert ws.receive_json() == {"username": "bob"}
 
-    with TestClient(app) as client:
-        response = client.get(
-            "/me", headers={"Authorization": f"Bearer {token}"}
-        )
-        assert response.status_code == 200
-        assert response.json() == {"username": "bob"}
-
-        with client.websocket_connect(
-            "/ws", headers={"Authorization": f"Bearer {token}"}
-        ) as ws:
-            assert ws.receive_json() == {"username": "bob"}
-
-    assert [path for path, _ in seen_requests] == [
-        "/introspect",
-        "/acl",
-        "/introspect",
-        "/acl",
-    ]
-    assert seen_requests[1][1]["method"] == "GET"
-    assert seen_requests[3][1]["method"] == "GET"
-    assert seen_requests[3][1]["endpoint"] == "/ws"
-
-
-def test_jwt_auth_falls_back_without_lifespan_state(monkeypatch) -> None:
-    settings = IAMSettings(
-        OIDC_URL="https://auth.example.com/.well-known/openid-configuration",
-        IAM_SIDECAR_URL="http://iam.local",
-        INTROSPECT=True,
-    )
-    auth = JWTAuth(settings)
-    introspect = AsyncMock(return_value=None)
-    monkeypatch.setattr(auth, "_introspect", introspect)
-
-    app = FastAPI()
-
-    @app.get("/me")
-    async def me(
-        claims: Annotated[UserClaims, Depends(auth.get_claims)],
-    ) -> dict[str, str]:
-        return {"username": claims.username}
-
-    token = generate_token(UserClaims.model_validate(CLAIMS).model_dump_json())
-    response = TestClient(app).get(
-        "/me", headers={"Authorization": f"Bearer {token}"}
-    )
-    assert response.status_code == 200
-    introspect.assert_awaited_once_with(token)
+    assert [path for path, _ in seen] == ["/introspect", "/acl"]
+    assert seen[1][1]["method"] == "GET"
+    assert seen[1][1]["endpoint"] == "/ws"

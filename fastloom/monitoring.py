@@ -123,18 +123,27 @@ def _set_user_attributes_to_span(span: Span, token: str):
         return
 
 
+def _scope_matcher(
+    patterns: tuple[re.Pattern | str, ...],
+) -> Callable[[MutableMapping[str, Any]], bool]:
+    compiled = tuple(re.compile(p) for p in patterns)
+
+    def _matches(scope: MutableMapping[str, Any]) -> bool:
+        if scope.get("type") not in ("http", "websocket"):
+            return False
+        path = str(scope.get("path", ""))
+        return any(pattern.search(path) for pattern in compiled)
+
+    return _matches
+
+
 class SuppressOtelForPathsMiddleware:
     def __init__(self, app, patterns: tuple[re.Pattern | str, ...]):
         self.app = app
-        self.patterns = [re.compile(p) for p in patterns]
+        self._matches = _scope_matcher(patterns)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] not in ("http", "websocket"):
-            return await self.app(scope, receive, send)
-
-        path = scope.get("path", "")
-
-        if not any(pattern.search(path) for pattern in self.patterns):
+        if not self._matches(scope):
             return await self.app(scope, receive, send)
 
         token = attach(set_value(_SUPPRESS_INSTRUMENTATION_KEY, True))
@@ -180,15 +189,7 @@ def build_fastapi_telemetry(
         "meter_provider": metrics.get_meter_provider(),
     }
     if settings is not None and settings.EXCLUDED_ENDPOINTS:
-        patterns = tuple(re.compile(p) for p in settings.EXCLUDED_ENDPOINTS)
-
-        def _is_excluded(scope: MutableMapping[str, Any]) -> bool:
-            if scope.get("type") not in ("http", "websocket"):
-                return False
-            path = str(scope.get("path", ""))
-            return any(pattern.search(path) for pattern in patterns)
-
-        telemetry["exclude"] = _is_excluded
+        telemetry["exclude"] = _scope_matcher(settings.EXCLUDED_ENDPOINTS)
     return telemetry
 
 
@@ -411,6 +412,13 @@ class InitMonitoring:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb): ...
+
+    def fastapi_telemetry(
+        self, settings: FastAPISettings | None = None
+    ) -> "TelemetryConfig":
+        return build_fastapi_telemetry(
+            settings, enabled=bool(int(self.settings.OTEL_ENABLED))
+        )
 
     def instrument(
         self, app: FastAPI, settings: FastAPISettings | None = None

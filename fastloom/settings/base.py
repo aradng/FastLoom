@@ -18,12 +18,6 @@ class ProjectSettings(BaseModel):
         return f"/api/{self.PROJECT_NAME}"
 
 
-class FormLimitsConfig(BaseModel):
-    max_fields: int | None = Field(default=None, ge=0)
-    max_files: int | None = Field(default=None, ge=0)
-    max_part_size: int | None = Field(default=None, ge=0)
-
-
 class FastAPISettings(ProjectSettings):
     DEBUG: bool = True
     DOCS_ENABLED: bool = True
@@ -31,8 +25,6 @@ class FastAPISettings(ProjectSettings):
         r"/api/\w+/healthcheck",
         r"/healthcheck",
     )
-    MAX_BODY_SIZE: int | None = Field(default=None, ge=0)
-    FORM_LIMITS: FormLimitsConfig | None = None
 
 
 class MonitoringSettings(ProjectSettings):

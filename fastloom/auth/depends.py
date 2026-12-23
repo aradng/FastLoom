@@ -1,9 +1,9 @@
-from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Coroutine
+from functools import lru_cache
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2, OpenIdConnect
 from fastapi.security.utils import get_authorization_scheme_param
 from jose.jwt import get_unverified_claims
@@ -14,23 +14,15 @@ from fastloom.auth.schemas import UserClaims
 from fastloom.auth.settings import IAMSettings, IntrospectionResponse
 
 
-@asynccontextmanager
-async def _http_client(
-    client: httpx.AsyncClient | None,
-) -> AsyncIterator[httpx.AsyncClient]:
-    if client is not None and not client.is_closed:
-        yield client
-        return
-    async with httpx.AsyncClient() as ephemeral:
-        yield ephemeral
+@lru_cache
+def get_iam_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient()
 
 
-def _state_client(connection: HTTPConnection) -> httpx.AsyncClient | None:
-    try:
-        client = connection.state.iam_client
-    except AttributeError:
-        return None
-    return client if isinstance(client, httpx.AsyncClient) else None
+async def close_iam_client() -> None:
+    if get_iam_client.cache_info().currsize:
+        await get_iam_client().aclose()
+        get_iam_client.cache_clear()
 
 
 class OptionalJWTAuth:
@@ -53,16 +45,12 @@ class OptionalJWTAuth:
             )
 
     async def _introspect(
-        self,
-        token: Annotated[str, Depends(_security_scheme)],
-        *,
-        client: httpx.AsyncClient | None = None,
+        self, token: Annotated[str, Depends(_security_scheme)]
     ):
-        async with _http_client(client) as http_client:
-            response: httpx.Response = await http_client.post(
-                f"{self.settings.IAM_SIDECAR_URL}/introspect",
-                json=dict(token=token),
-            )
+        response: httpx.Response = await get_iam_client().post(
+            f"{self.settings.IAM_SIDECAR_URL}/introspect",
+            json=dict(token=token),
+        )
         if response.status_code != 200:
             raise HTTPException(status_code=403, detail=response.text)
         data = IntrospectionResponse.model_validate(response.json())
@@ -78,21 +66,15 @@ class OptionalJWTAuth:
         self,
         connection: HTTPConnection,
         token: Annotated[str, Depends(_security_scheme)],
-        *,
-        client: httpx.AsyncClient | None = None,
     ) -> None:
-        method = (
-            connection.method if isinstance(connection, Request) else "GET"
+        response: httpx.Response = await get_iam_client().post(
+            url=f"{self.settings.IAM_SIDECAR_URL}/acl",
+            json={
+                "token": token,
+                "endpoint": connection.url.path,
+                "method": connection.scope.get("method", "GET"),
+            },
         )
-        async with _http_client(client) as http_client:
-            response: httpx.Response = await http_client.post(
-                url=f"{self.settings.IAM_SIDECAR_URL}/acl",
-                json={
-                    "token": token,
-                    "endpoint": connection.url.path,
-                    "method": method,
-                },
-            )
 
         if response.status_code != 200:
             raise HTTPException(status_code=403, detail=response.text)
@@ -107,17 +89,10 @@ class OptionalJWTAuth:
         self, token: str, connection: HTTPConnection
     ) -> UserClaims:
         token = self._transform_bearer(token)
-        client = _state_client(connection)
         if self.settings.INTROSPECT:
-            if client is not None:
-                await self._introspect(token, client=client)
-            else:
-                await self._introspect(token)
+            await self._introspect(token)
         if self.settings.ACL:
-            if client is not None:
-                await self._acl(connection, token, client=client)
-            else:
-                await self._acl(connection, token)
+            await self._acl(connection, token)
         claims = self._parse_token(token)
         Claims.set(claims)
         return claims

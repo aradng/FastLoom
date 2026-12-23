@@ -32,12 +32,10 @@ else:
         from pydantic import BaseModel as View
 
 from fastapi import APIRouter, FastAPI
-from fastapi.params import Dependency
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SkipValidation,
     ValidationError,
     model_validator,
 )
@@ -90,9 +88,6 @@ class App(BaseModel):
     )
     lifespan_fn: Lifespan = Field(default_factory=default_lifespan)
     exception_handlers: list[ExceptionHandlerRegister] = Field(
-        default_factory=list
-    )
-    dependencies: SkipValidation[list[Dependency]] = Field(
         default_factory=list
     )
     otel_sampling: logfire.SamplingOptions | None = None

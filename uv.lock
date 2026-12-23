@@ -860,6 +860,7 @@ version = "0.5.14"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },
+    { name = "httpx" },
     { name = "jdatetime" },
     { name = "jinja2" },
     { name = "logfire", extra = ["asgi", "celery", "httpx", "pymongo", "redis", "requests", "system-metrics"] },
@@ -888,9 +889,6 @@ fastapi = [
     { name = "fastapi" },
     { name = "python-multipart" },
     { name = "uvicorn" },
-]
-httpx = [
-    { name = "httpx" },
 ]
 kafka = [
     { name = "faststream", extra = ["confluent", "otel"] },
@@ -973,7 +971,7 @@ requires-dist = [
     { name = "faststream", extras = ["otel", "rabbit"], marker = "extra == 'rabbit'", specifier = ">=0.7.9,<1.0.0" },
     { name = "faststream", extras = ["redis"], marker = "extra == 'redis'", specifier = ">=0.7.9,<1.0.0" },
     { name = "freezegun", marker = "extra == 'test'", specifier = ">=1.5.5,<2.0.0" },
-    { name = "httpx", marker = "extra == 'httpx'", specifier = ">=0.28.0,<0.29.0" },
+    { name = "httpx", specifier = ">=0.28.0,<0.29.0" },
     { name = "httpx2", marker = "extra == 'test'", specifier = ">=2.5.0,<3.0.0" },
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.30.0,<8.0.0" },
     { name = "jdatetime", specifier = ">=4.1.1,<6.0.0" },

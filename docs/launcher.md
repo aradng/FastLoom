@@ -44,7 +44,6 @@ App(
     additional_instruments: list[Callable] = [],
     lifespan_fn: Lifespan = default_lifespan(),
     exception_handlers: list[tuple[int | type[Exception], handler]] = [],
-    dependencies: list[Dependency] = [],
     otel_sampling: logfire.SamplingOptions | None = None,
     cache_healthcheck: bool = False,
 )
@@ -59,7 +58,6 @@ App(
 - **`additional_instruments`** — extra OpenTelemetry instrumentation callables run inside `InitMonitoring`. Use this for service-specific instruments like `instrument_asyncpg`.
 - **`lifespan_fn`** — your service's lifespan. The launcher composes it with the library's internal lifespan(s) via `combine_lifespans` (LIFO entry/exit).
 - **`exception_handlers`** — list of `(exc_class_or_status_code, handler)` pairs. `CustomI18NException` is registered automatically.
-- **`dependencies`** — app-wide FastAPI dependencies (`Depends(...)`, including `scope="lifespan"`, or `Annotated` dependency aliases), appended after the built-in `get_language` dependency.
 - **`otel_sampling`** — override OTel sampling via `logfire.SamplingOptions` (e.g. parent-based with a custom sampler).
 - **`cache_healthcheck`** — when `True`, adds a Redis healthcheck handler.
 
@@ -74,7 +72,7 @@ App(
 3. If `Settings` inherits `RabbitmqSettings`, construct `RabbitSubscriber(...)` **before** monitoring — so aio-pika instrumentation can attach.
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
-6. Build the FastAPI instance with native OpenTelemetry config (`build_fastapi_telemetry`), `max_body_size`, `form_limits`, and app-level dependencies (`get_language` + `App.dependencies`). `RootPathMiddleware` sets `scope["root_path"] = API_PREFIX` on incoming requests when not already provided by the ASGI server.
+6. Build the FastAPI instance with native OpenTelemetry config (`monitor.fastapi_telemetry(...)`). `RootPathMiddleware` sets `scope["root_path"] = API_PREFIX` on incoming requests when not already provided by the ASGI server.
 7. Register CORS, exception handlers, healthcheck routes, system endpoints, then user routes, mounts, MCP mount, RabbitSubscriber/KafkaSubscriber routers.
 8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound, then eagerly compiles included route contexts via `iter_route_contexts(app.routes)` so route annotations validate at startup rather than lazily on the first request.
 
