@@ -1,8 +1,10 @@
 import warnings
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Annotated
 from unittest.mock import MagicMock, Mock
 
+import freezegun
 import httpx
 import pytest
 from fastapi import APIRouter, Depends, Form, Request
@@ -129,6 +131,10 @@ def test_app_wires_limits_dependencies_and_lifespan_client(monkeypatch):
             "open": not client.is_closed,
         }
 
+    @router.get("/dated")
+    async def dated_endpoint(day: date) -> dict[str, str]:
+        return {"day": day.isoformat()}
+
     service_app = App(
         routes=[(router, "", "Test")],
         dependencies=[LifespanDep],
@@ -178,5 +184,9 @@ def test_app_wires_limits_dependencies_and_lifespan_client(monkeypatch):
         assert (
             client.post("/form", data={"a": "1", "b": "2"}).status_code == 400
         )
+        with freezegun.freeze_time("2026-03-05T12:00:00+00:00"):
+            assert client.get(
+                "/dated", params={"day": "2026-03-05"}
+            ).json() == {"day": "2026-03-05"}
 
     assert events == ["enter", "exit"]

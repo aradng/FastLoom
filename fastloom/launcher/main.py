@@ -8,6 +8,7 @@ from typing import Any
 import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi._form_limits import _FormLimits
+from fastapi.routing import iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -169,6 +170,8 @@ def app():
         monitor.instrument(app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
+        for _ in iter_route_contexts(app.routes):
+            pass
     return app
 
 

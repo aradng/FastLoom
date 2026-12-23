@@ -76,7 +76,7 @@ App(
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
 6. Build the FastAPI instance with native OpenTelemetry config (`build_fastapi_telemetry`), `max_body_size`, `form_limits`, and app-level dependencies (`get_language` + `App.dependencies`). `RootPathMiddleware` sets `scope["root_path"] = API_PREFIX` on incoming requests when not already provided by the ASGI server.
 7. Register CORS, exception handlers, healthcheck routes, system endpoints, then user routes, mounts, MCP mount, RabbitSubscriber/KafkaSubscriber routers.
-8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound.
+8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound, then eagerly compiles included route contexts via `iter_route_contexts(app.routes)` so route annotations validate at startup rather than lazily on the first request.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.
 
