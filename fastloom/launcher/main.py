@@ -103,6 +103,7 @@ def app():
         )
         public_app.dependency_overrides = app.dependency_overrides
         public_app.state = app.state
+        app.openapi = public_app.openapi  # type: ignore[method-assign]
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],

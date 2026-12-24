@@ -214,6 +214,7 @@ def test_public_subapp_isolates_internal_routes_and_shares_overrides(
     openapi = client.get("/api/demo/openapi.json").json()
     assert openapi["servers"] == [{"url": "/api/demo"}]
     assert "/v1/ping" in openapi["paths"]
+    assert "/v1/ping" in built.openapi()["paths"]
     assert "/healthcheck" in openapi["paths"]
     assert "/priv/secret" not in openapi["paths"]
     assert "/tenant_settings" not in openapi["paths"]
