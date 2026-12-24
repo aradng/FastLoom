@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import logfire
 from jose.exceptions import JWTError
 from jose.jwt import get_unverified_claims
-from opentelemetry import metrics, trace
+from opentelemetry import trace
 from opentelemetry.context import attach, detach, set_value
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
     OTLPMetricExporter,
@@ -23,6 +23,7 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.trace import Span
 from pydantic import AnyHttpUrl, BaseModel
 from sentry_sdk import init as sentry_init
+from sentry_sdk.integrations.logging import LoggingIntegration
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
@@ -58,18 +59,32 @@ def drop_mcp_client_errors(
     if exc_info is None:
         return event
 
-    from httpx import HTTPStatusError
+    from httpx2 import HTTPStatusError
+
+    http_errors: tuple[type[Exception], ...] = (HTTPStatusError,)
+    try:
+        from httpx import HTTPStatusError as LegacyHTTPStatusError
+    except ImportError:
+        pass
+    else:
+        http_errors = (HTTPStatusError, LegacyHTTPStatusError)
 
     logged: BaseException = exc_info[1]
     for exc in (logged, logged.__cause__):
-        if isinstance(exc, HTTPStatusError):
-            code = exc.response.status_code
+        if isinstance(exc, http_errors):
+            code = exc.response.status_code  # type: ignore[attr-defined]
             return None if 400 <= code < 500 else event
     return event
 
 
 def init_sentry(dsn: AnyHttpUrl | str | None, environment: str):
-    integrations = []
+    integrations: list[Any] = [
+        LoggingIntegration(
+            level=None,
+            event_level=logging.ERROR,
+            breadcrumb_level=logging.INFO,
+        )
+    ]
     before_send = None
     if PYDANTIC_AI_INSTALLED:
         from sentry_sdk.integrations.pydantic_ai import PydanticAIIntegration
@@ -88,15 +103,10 @@ def init_sentry(dsn: AnyHttpUrl | str | None, environment: str):
 
     sentry_init(
         dsn=dsn,
-        # Set traces_sample_rate to 1.0 to capture 100%
-        # of transactions for performance monitoring.
-        enable_tracing=True,
         traces_sample_rate=1.0,
-        profiles_sample_rate=1.0,
         profile_session_sample_rate=1.0,
         profile_lifecycle="trace",
         environment=environment,
-        send_default_pii=True,
         integrations=integrations,
         before_send=before_send,
     )
@@ -182,7 +192,6 @@ def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
     logfire.instrument_fastapi(
         app,
         server_request_hook=_server_request_hook,
-        meter_provider=metrics.get_meter_provider(),
         excluded_urls=excluded_urls,
     )
 
@@ -226,24 +235,19 @@ def instrument_metrics():
 
 
 def instrument_httpx():
-    logfire.instrument_httpx(tracer_provider=trace.get_tracer_provider())
+    logfire.instrument_httpx()
 
 
 def instrument_requests():
-    logfire.instrument_requests(tracer_provider=trace.get_tracer_provider())
+    logfire.instrument_requests()
 
 
 def instrument_redis():
-    logfire.instrument_redis(
-        capture_statement=True, tracer_provider=trace.get_tracer_provider()
-    )
+    logfire.instrument_redis(capture_statement=True)
 
 
 def instrument_celery():
-    logfire.instrument_celery(
-        tracer_provider=trace.get_tracer_provider(),
-        meter_provider=metrics.get_meter_provider(),
-    )
+    logfire.instrument_celery()
 
 
 def instrument_rabbit():
@@ -258,18 +262,12 @@ def instrument_mongodb():
     from fastloom.db.monitoring import response_hook
 
     logfire.instrument_pymongo(
-        tracer_provider=trace.get_tracer_provider(),
         capture_statement=True,
         response_hook=response_hook,
     )
 
 
 def instrument_openai(client: Any | None = None):
-    from openai import AsyncOpenAI, OpenAI
-
-    if client is not None and not isinstance(client, (OpenAI, AsyncOpenAI)):
-        raise ValueError("client must be an instance of OpenAI or AsyncOpenAI")
-
     logfire.instrument_openai(client)
 
 

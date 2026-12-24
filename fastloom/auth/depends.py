@@ -1,7 +1,7 @@
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-import httpx
+import httpx2
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2, OpenIdConnect
 from fastapi.security.utils import get_authorization_scheme_param
@@ -35,8 +35,8 @@ class OptionalJWTAuth:
     async def _introspect(
         self, token: Annotated[str, Depends(_security_scheme)]
     ):
-        async with httpx.AsyncClient() as client:
-            response: httpx.Response = await client.post(
+        async with httpx2.AsyncClient() as client:
+            response: httpx2.Response = await client.post(
                 f"{self.settings.IAM_SIDECAR_URL}/introspect",
                 json=dict(token=token),
             )
@@ -56,8 +56,8 @@ class OptionalJWTAuth:
         connection: HTTPConnection,
         token: Annotated[str, Depends(_security_scheme)],
     ) -> None:
-        async with httpx.AsyncClient() as client:
-            response: httpx.Response = await client.post(
+        async with httpx2.AsyncClient() as client:
+            response: httpx2.Response = await client.post(
                 url=f"{self.settings.IAM_SIDECAR_URL}/acl",
                 json={
                     "token": token,

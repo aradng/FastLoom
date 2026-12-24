@@ -1,7 +1,7 @@
 import json
 from typing import Annotated
 
-import httpx
+import httpx2
 import pytest
 from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
@@ -43,19 +43,19 @@ def test_jwt_auth_supports_websockets_and_http_methods(
     )
     seen: list[tuple[str, dict[str, str]]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         path = "/" + request.url.path.lstrip("/")
         seen.append((path, json.loads(request.content)))
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"active": True} if path == "/introspect" else True
         )
 
-    real_client = httpx.AsyncClient
+    real_client = httpx2.AsyncClient
     monkeypatch.setattr(
-        httpx,
+        httpx2,
         "AsyncClient",
         lambda *a, **kw: real_client(
-            *a, transport=httpx.MockTransport(handler), **kw
+            *a, transport=httpx2.MockTransport(handler), **kw
         ),
     )
 

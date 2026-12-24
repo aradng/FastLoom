@@ -6,7 +6,15 @@ from itertools import chain
 from json import JSONDecodeError
 from typing import TYPE_CHECKING, Annotated
 
-from aredis_om.model.model import NotFoundError  # type: ignore[import-untyped]
+if TYPE_CHECKING:
+    from aredis_om.model.model import (
+        NotFoundError,  # type: ignore[import-untyped]
+    )
+else:
+    try:
+        from aredis_om.model.model import NotFoundError
+    except ImportError:
+        NotFoundError = Exception
 from fastapi import Depends, Header, HTTPException, Path, Request
 from pydantic import StringConstraints
 

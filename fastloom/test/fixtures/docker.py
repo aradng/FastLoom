@@ -2,8 +2,8 @@ from collections.abc import Generator
 from contextlib import AbstractContextManager
 
 import pytest
+from testcontainers.community.kafka import KafkaContainer
 from testcontainers.core.wait_strategies import ExecWaitStrategy
-from testcontainers.kafka import KafkaContainer
 
 from fastloom.test.constants import (
     KAFKA_IMAGE,

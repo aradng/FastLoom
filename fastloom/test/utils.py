@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 from deepdiff import DeepDiff
 from deepdiff.helper import CannotCompare
-from httpx import Response
+from httpx2 import Response
 from jose import jwt
 from pydantic import AliasPath, BaseModel
 

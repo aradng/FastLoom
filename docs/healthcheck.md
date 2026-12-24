@@ -27,11 +27,11 @@ The route is registered at bare `/healthcheck` — for Docker/Kubernetes probes 
 ```python
 from fastloom.launcher.schemas import App
 
-import httpx
+import httpx2
 
 
 async def check_payment_gateway() -> None:
-    async with httpx.AsyncClient(timeout=2.0) as client:
+    async with httpx2.AsyncClient(timeout=2.0) as client:
         resp = await client.get("https://payment.example.com/health")
         resp.raise_for_status()
 

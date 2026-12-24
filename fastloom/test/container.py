@@ -50,14 +50,15 @@ def create_container(
         container.with_volume_mapping(host_path, container_path)
     if port and host_ip is not None:
         # NOTE: docker-py binds one interface only through a (host_ip,)
-        # tuple, which testcontainers' str | int annotation leaves out.
-        container.with_bind_ports(port, (host_ip,))  # type: ignore[arg-type]
+        # tuple, which testcontainers' with_bind_ports() rejects in 4.16+.
+        container.ports[str(port)] = (host_ip,)  # type: ignore[assignment]
     elif port:
         container.with_exposed_ports(port)
     if commands:
         container.with_command(commands)
     if tmpfs is not None:
-        container.with_kwargs(tmpfs=tmpfs)
+        for container_path, options in tmpfs.items():
+            container.with_tmpfs_mount(container_path, options)
     container.start()
     try:
         port_str = str(container.get_exposed_port(port))
