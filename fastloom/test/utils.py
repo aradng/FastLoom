@@ -31,9 +31,6 @@ if typing.TYPE_CHECKING:
         text: str
         is_success: bool
 
-else:
-    ResponseType = Response
-
 
 def generate_token(
     claims: str,
@@ -113,14 +110,14 @@ def random_mobile_number():
     return f"0912{random.randint(1000000, 9999999)}"
 
 
-def status_check(response: "ResponseType", status: int):
+def status_check(response: ResponseType, status: int):
     assert response.status_code == status, (
         response.status_code,
         response.text,
     )
 
 
-def assert_success(response: "ResponseType"):
+def assert_success(response: ResponseType):
     assert response.is_success, response.text
 
 

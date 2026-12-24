@@ -3,9 +3,7 @@ from functools import cache
 from typing import (
     TYPE_CHECKING,
     Annotated,
-    Generic,
     Literal,
-    TypeAliasType,
     get_args,
 )
 
@@ -50,7 +48,6 @@ from pydantic import (
     create_model,
 )
 from pydantic_core import CoreSchema
-from typing_extensions import TypeVar
 
 from fastloom.date import utcnow
 
@@ -76,13 +73,8 @@ class CreatedUpdatedAtSchema(CreatedAtSchema):
         self.updated_at = utcnow()
 
 
-MaxLimit = TypeVar("MaxLimit", bound=int, default=Literal[100])
-DefaultLimit = TypeVar("DefaultLimit", bound=int, default=Literal[10])
-
 if TYPE_CHECKING:
-    PageLimit = TypeAliasType(  # noqa: UP040
-        "PageLimit", int, type_params=(MaxLimit,)
-    )
+    type PageLimit[MaxLimit: int = Literal[100]] = int
 else:
 
     class PageLimit:
@@ -99,7 +91,10 @@ else:
 PageOffset = Annotated[int, Field(ge=0)]
 
 
-class BasePaginationQuery(BaseModel, Generic[MaxLimit, DefaultLimit]):
+class BasePaginationQuery[
+    MaxLimit: int = Literal[100],
+    DefaultLimit: int = Literal[10],
+](BaseModel):
     offset: PageOffset = 0
     limit: PageLimit = 10
 

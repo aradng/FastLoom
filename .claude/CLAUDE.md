@@ -10,7 +10,7 @@ Note: the README and `docs/` still refer to the package as `core_bluprint` — t
 
 ## Commands
 
-uv-managed, Python 3.12+ (CI tests 3.13 & 3.14, builds with 3.14). All dev tooling runs through prek.
+uv-managed, Python 3.14. All dev tooling runs through prek.
 
 ```bash
 # Install every extra plus the dev/test dependency groups

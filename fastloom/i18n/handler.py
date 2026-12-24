@@ -21,7 +21,7 @@ def parse_locale(locale: str | None) -> str:
         return Locale.parse(
             re.split(r"[,;]", locale, maxsplit=1)[0].strip().replace("-", "_")
         ).language
-    except (ValueError, UnknownLocaleError):
+    except ValueError, UnknownLocaleError:
         return DEFAULT_LANGUAGE
 
 

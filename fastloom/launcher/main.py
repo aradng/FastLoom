@@ -44,7 +44,7 @@ logger: Logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
@@ -93,7 +93,7 @@ def app():
         )
 
         @asynccontextmanager
-        async def _outer_lifespan(_: FastAPI) -> AsyncGenerator[Any, None]:
+        async def _outer_lifespan(_: FastAPI) -> AsyncGenerator[Any]:
             async with public_app.router.lifespan_context(public_app) as state:
                 yield state
 
