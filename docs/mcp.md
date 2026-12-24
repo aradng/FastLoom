@@ -32,7 +32,7 @@ default:
     MCP_OPENAPI: true   # also expose your FastAPI endpoints as MCP tools
 ```
 
-When `MCP_ENABLED=True`, the launcher registers `get_mcp_asgi()` on an exact route at `<API_PREFIX>/mcp`. The MCP lifespan is composed into the FastAPI lifespan via `combine_lifespans`, so MCP transports start and stop in step with your service.
+When `MCP_ENABLED=True`, the launcher registers `get_mcp_asgi()` on an exact route at `/mcp` on the public sub-app (exposed at `<API_PREFIX>/mcp`; bare `/mcp` returns 404). The MCP lifespan is composed into the FastAPI lifespan via `combine_lifespans`, so MCP transports start and stop in step with your service. Because `MCP_OPENAPI` reads the public sub-app's OpenAPI spec, `App.internal_routes` and bare system endpoints are never exposed as MCP tools.
 
 ## Defining tools
 
