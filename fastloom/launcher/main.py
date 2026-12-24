@@ -82,21 +82,23 @@ def app():
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
-            **(
-                {
-                    "docs_url": f"{api_prefix}/docs",
-                    "redoc_url": f"{api_prefix}/redoc",
-                    "openapi_url": f"{api_prefix}/openapi.json",
-                    "swagger_ui_oauth2_redirect_url": (
-                        f"{api_prefix}/docs/oauth2-redirect"
-                    ),
-                }
+            docs_url=(
+                f"{api_prefix}/docs" if fastapi_settings.DOCS_ENABLED else None
+            ),
+            redoc_url=(
+                f"{api_prefix}/redoc"
                 if fastapi_settings.DOCS_ENABLED
-                else {
-                    "docs_url": None,
-                    "redoc_url": None,
-                    "openapi_url": None,
-                }
+                else None
+            ),
+            openapi_url=(
+                f"{api_prefix}/openapi.json"
+                if fastapi_settings.DOCS_ENABLED
+                else None
+            ),
+            swagger_ui_oauth2_redirect_url=(
+                f"{api_prefix}/docs/oauth2-redirect"
+                if fastapi_settings.DOCS_ENABLED
+                else None
             ),
         )
         app.add_middleware(
