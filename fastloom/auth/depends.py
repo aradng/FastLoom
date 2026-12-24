@@ -2,10 +2,11 @@ from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2, OpenIdConnect
 from fastapi.security.utils import get_authorization_scheme_param
 from jose.jwt import get_unverified_claims
+from starlette.requests import HTTPConnection
 
 from fastloom.auth import Claims
 from fastloom.auth.schemas import UserClaims
@@ -52,7 +53,7 @@ class OptionalJWTAuth:
 
     async def _acl(
         self,
-        request: Request,
+        connection: HTTPConnection,
         token: Annotated[str, Depends(_security_scheme)],
     ) -> None:
         async with httpx.AsyncClient() as client:
@@ -60,8 +61,12 @@ class OptionalJWTAuth:
                 url=f"{self.settings.IAM_SIDECAR_URL}/acl",
                 json={
                     "token": token,
-                    "endpoint": request.url.path,
-                    "method": request.method,
+                    "endpoint": connection.url.path,
+                    "method": (
+                        connection.scope["method"]
+                        if connection.scope["type"] == "http"
+                        else "GET"
+                    ),
                 },
             )
 
@@ -75,13 +80,13 @@ class OptionalJWTAuth:
         return UserClaims.model_validate(get_unverified_claims(token))
 
     async def _validate_token(
-        self, token: str, request: Request
+        self, token: str, connection: HTTPConnection
     ) -> UserClaims:
         token = self._transform_bearer(token)
         if self.settings.INTROSPECT:
             await self._introspect(token)
         if self.settings.ACL:
-            await self._acl(request, token)
+            await self._acl(connection, token)
         claims = self._parse_token(token)
         Claims.set(claims)
         return claims
@@ -104,13 +109,13 @@ class OptionalJWTAuth:
         self,
     ) -> Callable[..., Coroutine[Any, Any, UserClaims | None]]:
         async def _inner(
-            request: Request,
+            connection: HTTPConnection,
             token: Annotated[str | None, Depends(self._security_scheme)],
         ) -> UserClaims | None:
             if token is None:
                 return None
 
-            return await self._validate_token(token, request)
+            return await self._validate_token(token, connection)
 
         return _inner
 
@@ -124,10 +129,10 @@ class JWTAuth(OptionalJWTAuth):
     @property
     def get_claims(self) -> Callable[..., Coroutine[Any, Any, UserClaims]]:
         async def _inner(
-            request: Request,
+            connection: HTTPConnection,
             token: Annotated[str, Depends(self._security_scheme)],
         ) -> UserClaims:
-            return await self._validate_token(token, request)
+            return await self._validate_token(token, connection)
 
         return _inner
 

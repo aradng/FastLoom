@@ -16,7 +16,7 @@ Add fastloom with only the extras you actually need:
 uv add "fastloom[fastapi,mongo,rabbit,redis,mcp]"
 ```
 
-Available extras: `fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `httpx`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test`.
+Available extras: `fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test` (`httpx` is included as a core dependency).
 
 ## 2. `settings.py`
 
@@ -110,7 +110,7 @@ app = App(
 )
 ```
 
-Route triples are `(router, prefix, openapi_tag)`, registered bare. The FastAPI instance's `root_path` (`FastAPISettings.API_PREFIX`, which defaults to `/api/<PROJECT_NAME>`) makes each route reachable both directly and through the prefixed path a gateway forwards — see [launcher.md](launcher.md).
+Route triples are `(router, prefix, openapi_tag)`, mounted under `FastAPISettings.API_PREFIX` (`/api/<PROJECT_NAME>`). Use `App(internal_routes=...)` for bare in-cluster-only routes — see [launcher.md](launcher.md).
 
 ## 5. Run it
 

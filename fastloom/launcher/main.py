@@ -3,13 +3,17 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from logging import Logger
+from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI
+from fastapi.routing import iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
+from starlette.routing import Route
 
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
+from fastloom.constants import MCP_PATH
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -70,26 +74,38 @@ def app():
         instruments=service_app.additional_instruments,
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
-        app = FastAPI(
+        public_app = FastAPI(
             lifespan=combine_lifespans(
                 *(lifespans + [service_app.lifespan_fn])
             ),
             title=fastapi_settings.PROJECT_NAME,
             dependencies=[Depends(get_language)],
-            root_path=fastapi_settings.API_PREFIX,
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
-            **(
-                {}
-                if fastapi_settings.DOCS_ENABLED
-                else {
-                    "docs_url": None,
-                    "redoc_url": None,
-                    "openapi_url": None,
-                }
+            openapi_url=(
+                "/openapi.json" if fastapi_settings.DOCS_ENABLED else None
             ),
         )
+        internal_app = FastAPI(
+            dependencies=[Depends(get_language)],
+            openapi_url=None,
+        )
+
+        @asynccontextmanager
+        async def _outer_lifespan(_: FastAPI) -> AsyncGenerator[Any, None]:
+            async with public_app.router.lifespan_context(public_app) as state:
+                yield state
+
+        app = FastAPI(
+            lifespan=_outer_lifespan,
+            openapi_url=None,
+        )
+        internal_app.dependency_overrides = public_app.dependency_overrides = (
+            app.dependency_overrides
+        )
+        internal_app.state = public_app.state = app.state
+        app.openapi = public_app.openapi  # type: ignore[method-assign]
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
@@ -97,35 +113,58 @@ def app():
             allow_methods=["*"],
             allow_headers=["*"],
         )
-        setup_http_cache(app, Configs[RedisSettings].general)
-        service_app.load_exception_handlers(app)
-        service_app.load_healthchecks(app)
-        service_app.load_system_endpoints(app)
+        setup_http_cache(public_app, Configs[RedisSettings].general)
+        service_app.load_exception_handlers(internal_app)
+        service_app.load_exception_handlers(public_app)
+        service_app.load_healthchecks(internal_app)
+        service_app.load_healthchecks(public_app)
+        service_app.load_system_endpoints(internal_app)
+        if (
+            isinstance(Configs[LauncherSettings].general, LauncherSettings)
+            and Configs[LauncherSettings].general.SETTINGS_PUBLIC
+        ):
+            service_app.load_system_endpoints(public_app)
 
-        service_app.load_routes(app)
-        service_app.load_mounts(app)
+        service_app.load_internal_routes(internal_app)
+        service_app.load_routes(public_app)
+        service_app.load_mounts(public_app)
         if (
             isinstance(Configs[MCPSettings].general, MCPSettings)
             and Configs[MCPSettings].general.MCP_ENABLED
         ):
-            app.mount("/", get_mcp_asgi())
+            public_app.router.routes.append(
+                Route(
+                    MCP_PATH,
+                    endpoint=get_mcp_asgi(),
+                    methods=["GET", "POST", "DELETE", "OPTIONS"],
+                    include_in_schema=False,
+                )
+            )
         if isinstance(Configs[RabbitSubscriptable].general, RabbitmqSettings):
-            app.include_router(RabbitSubscriber.router)
+            public_app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
-            app.include_router(KafkaSubscriber.router)
-        monitor.instrument(app, Configs[FastAPISettings].general)
+            public_app.include_router(KafkaSubscriber.router)
+        monitor.instrument(internal_app, fastapi_settings)
+        monitor.instrument(public_app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
+        app.mount(fastapi_settings.API_PREFIX or "/", public_app)
+        app.mount("/", internal_app)
+        for _ in iter_route_contexts(public_app.routes):
+            pass
+        for _ in iter_route_contexts(internal_app.routes):
+            pass
     return app
 
 
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
+    launcher_settings = Configs[LauncherSettings].general
     uvicorn.run(
         app=f"{__name__}:app",
-        host=Configs[LauncherSettings].general.APP_HOST,
-        port=Configs[LauncherSettings].general.APP_PORT,
-        reload=Configs[LauncherSettings].general.DEBUG,
-        workers=Configs[LauncherSettings].general.WORKERS,
+        host=launcher_settings.APP_HOST,
+        port=launcher_settings.APP_PORT,
+        reload=launcher_settings.DEBUG,
+        workers=launcher_settings.WORKERS,
         factory=True,
     )

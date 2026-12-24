@@ -12,7 +12,6 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
 - `fastloom.launcher.utils.reload_app` — touch the caller's source file to trigger uvicorn `--reload`.
-- `fastloom.launcher.depends.reject_external` — a FastAPI dependency that 404s a request reaching a route via the `API_PREFIX`-prefixed path, for endpoints that should only ever be hit internally.
 
 ## Discovery contract
 
@@ -36,6 +35,7 @@ If `TenantSettings` is not defined, the launcher uses an empty `pydantic.BaseMod
 ```python
 App(
     routes: list[tuple[APIRouter, str, str]] = [],
+    internal_routes: list[tuple[APIRouter, str, str]] = [],
     mounts: list[tuple[str, ASGIApp] | tuple[str, ASGIApp, str]] = [],
     models: list[type[Document | UnionDoc | View]] = [],
     models_module: ModuleType | None = None,
@@ -49,8 +49,9 @@ App(
 )
 ```
 
-- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered bare via `include_router(router, prefix=prefix, tags=[openapi_tag])`. Routes are **not** prefixed with `API_PREFIX`; the FastAPI instance is built with `root_path=API_PREFIX` instead, so the same bare route is reachable both directly (`/prefix/...`) and via the `API_PREFIX`-prefixed path a gateway like Envoy forwards (`/api/<PROJECT_NAME>/prefix/...`).
-- **`mounts`** — sub-ASGI apps to mount. Tuple is `(path, app)` or `(path, app, name)`.
+- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered on the public FastAPI sub-app mounted at `API_PREFIX`.
+- **`internal_routes`** — same tuple shape as `routes`, registered on the root app bare on `/` (never under `API_PREFIX`, excluded from OpenAPI/MCP), for in-cluster-only endpoints that the edge gateway must not expose.
+- **`mounts`** — sub-ASGI apps mounted on the public sub-app (so reachable under `API_PREFIX`). Tuple is `(path, app)` or `(path, app, name)`.
 - **`models_module`** — a package whose submodules each contain `beanie.Document` / `View` / `UnionDoc` subclasses. The launcher walks it via `pkgutil.iter_modules` and registers everything for Beanie.
 - **`models`** — explicit list; takes precedence over `models_module`.
 - **`signals_module`** — a package whose subpackages each contain RabbitMQ subscribers. The launcher imports them so FastStream registers the handlers.
@@ -65,16 +66,16 @@ App(
 
 ## Startup order (load-bearing)
 
-`fastloom/launcher/main.py:48-105` runs these steps in this exact order:
+`fastloom/launcher/main.py` (`app()`) runs these steps in this exact order:
 
 1. Construct `Configs(Settings, TenantSettings)` and load `tenants.yaml`.
 2. If `Settings` inherits `LoggingSettings`, call `setup_logging`.
 3. If `Settings` inherits `RabbitmqSettings`, construct `RabbitSubscriber(...)` **before** monitoring — so aio-pika instrumentation can attach.
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
-6. Build the FastAPI instance with `root_path=API_PREFIX` (bare `docs_url`, `openapi_url`, OAuth2 redirect — reachable both directly and under `API_PREFIX`).
-7. Register CORS, exception handlers, healthcheck routes, system endpoints, then user routes, mounts, MCP mount, RabbitSubscriber router.
-8. Call `monitor.instrument(app, …)` **last** — FastAPI instrumentation must run after all middlewares and routes are bound, or it will miss them.
+6. Build `public_app` (owning `routes`, `mounts`, docs/OpenAPI, MCP, Rabbit/Kafka routers, `/healthcheck`, and optionally system endpoints when `SETTINGS_PUBLIC=True`), `internal_app` (owning `internal_routes`, bare `/healthcheck`, and bare system endpoints, with `openapi_url=None`), and an outer root `FastAPI` app (`openapi_url=None`, CORS, lifespan delegated to `public_app`) sharing `dependency_overrides`, `state`, and `openapi`.
+7. Register CORS, HTTP cache, exception handlers, healthchecks, system endpoints, `internal_routes`, `routes`, `mounts`, MCP exact route (`/mcp` on `public_app`), and RabbitSubscriber/KafkaSubscriber routers.
+8. Call `monitor.instrument(...)` **last** on `internal_app` and `public_app` (via `logfire.instrument_fastapi`), mount `public_app` at `API_PREFIX` and `internal_app` at `/` on the outer app, and eagerly compile route contexts via `iter_route_contexts(...)` so route annotations validate at startup rather than lazily on the first request.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.
 
@@ -103,17 +104,7 @@ class LauncherSettings(BaseModel):
 
 `APP_HOST` reads the environment variable of the same name when it is set (the `EnvBackend` idiom from [settings.md](settings.md)), so a container can rebind without touching `tenants.yaml`.
 
-The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are registered bare, so `root_path` alone would make them reachable both directly and through the `API_PREFIX`-prefixed path a gateway like Envoy forwards — the same as any other route. Unless `SETTINGS_PUBLIC=True`, `fastloom.tenant.handler.init_settings_endpoints` attaches `Depends(reject_external)` to these routes, which inspects the raw (unstripped) `request.url.path` and 404s any request arriving through the prefixed path. Keep `SETTINGS_PUBLIC` off in production unless you front the service with an auth layer.
-
-## `reject_external`
-
-```python
-from fastloom.launcher.depends import reject_external
-
-router = APIRouter(dependencies=[Depends(reject_external)])
-```
-
-A reusable dependency for any endpoint that should only ever be reachable directly (bare path), never through the `API_PREFIX`-prefixed path a gateway forwards. It exists because `root_path` strips a matching prefix *before* route matching but does not mutate `request.url.path` — so this is the one place that still needs to look at the raw path to tell an internal request apart from an external one.
+The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are registered bare on `/` so the edge gateway (which only forwards `API_PREFIX`) cannot reach them. When `SETTINGS_PUBLIC=True`, `fastloom.tenant.handler.init_settings_endpoints` also mounts them under `API_PREFIX`. Keep `SETTINGS_PUBLIC` off in production unless you front the service with an auth layer.
 
 ## `reload_app`
 

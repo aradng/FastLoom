@@ -105,7 +105,7 @@ async def public(
     return {"authenticated": claims is not None}
 ```
 
-Routes that don't depend on `get_claims` are unauthenticated by default — `TC.auth` doesn't apply globally.
+Routes that don't depend on `get_claims` are unauthenticated by default — `TC.auth` doesn't apply globally. Both `JWTAuth` and `OptionalJWTAuth` accept `HTTPConnection`, so they work on WebSocket routes as well as HTTP routes.
 
 ## `UserClaims` shape
 

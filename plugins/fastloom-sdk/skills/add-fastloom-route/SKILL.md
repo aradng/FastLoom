@@ -80,7 +80,7 @@ Use **`BeforeValidator` / `AfterValidator` / `model_validator(mode="after")` / `
 
 ### `app.py` update
 
-Add an import for the new router and a new tuple to the `routes=[...]` list:
+Add an import for the new router and a new tuple to the `routes=[...]` list (mounted under `API_PREFIX`), or to `internal_routes=[...]` for in-cluster-only routes mounted bare on `/` and excluded from OpenAPI:
 
 ```python
 from <pkg>.api import <resource>
@@ -107,4 +107,4 @@ After writing files:
 
 1. Run the project's linter (`uv run ruff check .` or whatever is configured).
 2. Run mypy if available.
-3. Smoke-test with `launch` and `curl <prefix>/<resource>s`.
+3. Smoke-test with `launch` and `curl http://localhost:8000/api/<service><prefix>/<resource>s`.

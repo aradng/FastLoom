@@ -181,7 +181,7 @@ When the `Configs` singleton is wired, the launcher mounts these routes bare (un
 - `POST /tenant_settings?tenant=<name>` — persist a partial update (merged on top of the existing document; cache is invalidated).
 - `GET /reload` — touches a service file and (when not in `DEBUG`) sends `SIGHUP` to the parent process to trigger reload.
 
-`root_path` would otherwise make these reachable through `API_PREFIX` too, same as any other route — unless `LauncherSettings.SETTINGS_PUBLIC=True`, requests arriving through the prefixed path are rejected with a 404 via `fastloom.launcher.depends.reject_external`. In production, leave `SETTINGS_PUBLIC` off and front the bare routes with an auth gateway.
+These routes are mounted bare on `/` by default so the edge gateway cannot reach them. When `LauncherSettings.SETTINGS_PUBLIC=True`, they are also mounted under `API_PREFIX`. In production, leave `SETTINGS_PUBLIC` off and front the bare routes with an auth gateway.
 
 ## Related
 

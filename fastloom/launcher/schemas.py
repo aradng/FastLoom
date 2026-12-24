@@ -80,6 +80,7 @@ class App(BaseModel):
     healthchecks: list[Healthcheck] = Field(default_factory=list)
     additional_instruments: list[Callable] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
+    internal_routes: list[Route] = Field(default_factory=list)
     mounts: list[tuple[str, ASGIApp] | tuple[str, ASGIApp, str]] = Field(
         default_factory=list
     )
@@ -93,13 +94,17 @@ class App(BaseModel):
     otel_sampling: logfire.SamplingOptions | None = None
     cache_healthcheck: bool = False
 
-    def load_routes(self, app: FastAPI):
+    def load_routes(self, app: FastAPI) -> None:
         for router, prefix, name in self.routes:
             app.include_router(router, prefix=prefix, tags=[name])
 
-    def load_mounts(self, app: FastAPI):
-        for mount in self.mounts:
-            app.mount(*mount)
+    def load_internal_routes(self, app: FastAPI) -> None:
+        for router, prefix, name in self.internal_routes:
+            app.include_router(router, prefix=prefix, tags=[name])
+
+    def load_mounts(self, app: FastAPI) -> None:
+        for path, asgi_app, *name in self.mounts:
+            app.mount(path, asgi_app, *name)
 
     async def load(self):
         await self.load_db()
@@ -115,8 +120,8 @@ class App(BaseModel):
             mongo_uri=Configs[MongoSettings].general.MONGO_URI,
         )
 
-    def load_healthchecks(self, app: FastAPI):
-        handlers: list[Healthcheck] = self.healthchecks
+    def load_healthchecks(self, app: FastAPI) -> None:
+        handlers: list[Healthcheck] = list(self.healthchecks)
         if self.cache_healthcheck:
             handlers.append(
                 cache_hc(Configs[RedisSettings].general.REDIS_URL)  # type: ignore[misc]
@@ -136,7 +141,7 @@ class App(BaseModel):
 
         init_healthcheck(app=app, healthcheck_handlers=handlers)
 
-    def load_system_endpoints(self, app: FastAPI):
+    def load_system_endpoints(self, app: FastAPI) -> None:
         init_settings_endpoints(app=app, configs=Configs)
 
     def load_exception_handlers(self, app: FastAPI):
