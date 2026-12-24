@@ -20,11 +20,17 @@ jobs:
           git diff --quiet || (echo "Code formatting failed"; git --no-pager diff; exit 1)
 
   test:
-    name: Test
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-env
+        with:
+          python-version: ${{ matrix.python-version }}
 
       - name: Run pytest
         run: uv run pytest

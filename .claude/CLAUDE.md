@@ -10,7 +10,7 @@ Note: the README and `docs/` still refer to the package as `core_bluprint` — t
 
 ## Commands
 
-uv-managed, Python 3.12+ (CI builds with 3.13). All dev tooling runs through prek.
+uv-managed, Python 3.12+ (CI tests 3.13 & 3.14, builds with 3.14). All dev tooling runs through prek.
 
 ```bash
 # Install every extra plus the dev/test dependency groups
@@ -92,7 +92,7 @@ When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an ex
 
 ### Policy (`fastloom/policy/`)
 
-`fastloom-policy` (extra `policy`: Starlette; stdlib `ast`, hook pinned to Python 3.13) statically reads a service's routes — `App(routes=, mounts=)` → `APIRouter` definitions → every route/`include_router` call on them in the modules `app.py` reaches through imports — and rewrites `policy/routes.rego`: a fixed preamble (`requested`, a fail-closed `allow`, token helpers) plus a `route_rules` table (`[method, path]: rule`, one route per line) and a generated `route_patterns` table (Starlette's regex per route). The service edits only the `route_rules` values (`"public" | "authenticated" | [[roles...], ...]`); the hook reads them back, writes `"todo"` for new routes, drops deleted ones and fails on unfilled or malformed rules. An optional `prefix_rules` table (`"/api/<svc>/<prefix>": <rule>`) is kept too and ANDed with every route under that prefix; one that matches no route fails the hook. `source.py` is the reader: anything it can't read without running the code raises `PolicySourceError`, never a guess. `rego.py` renders; its output must stay `opa fmt`-stable. Contract and limits: `docs/policy.md`.
+`fastloom-policy` (extra `policy`: Starlette; stdlib `ast`, hook pinned to Python 3.14) statically reads a service's routes — `App(routes=, mounts=)` → `APIRouter` definitions → every route/`include_router` call on them in the modules `app.py` reaches through imports — and rewrites `policy/routes.rego`: a fixed preamble (`requested`, a fail-closed `allow`, token helpers) plus a `route_rules` table (`[method, path]: rule`, one route per line) and a generated `route_patterns` table (Starlette's regex per route). The service edits only the `route_rules` values (`"public" | "authenticated" | [[roles...], ...]`); the hook reads them back, writes `"todo"` for new routes, drops deleted ones and fails on unfilled or malformed rules. An optional `prefix_rules` table (`"/api/<svc>/<prefix>": <rule>`) is kept too and ANDed with every route under that prefix; one that matches no route fails the hook. `source.py` is the reader: anything it can't read without running the code raises `PolicySourceError`, never a guess. `rego.py` renders; its output must stay `opa fmt`-stable. Contract and limits: `docs/policy.md`.
 
 ## Conventions
 
