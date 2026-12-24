@@ -46,7 +46,7 @@ class RabbitPayloadTelemetrySettingsProvider(RabbitTelemetrySettingsProvider):
         self, msg: "StreamMessage[IncomingMessage]"
     ) -> dict[str, Any]:
         return super().get_consume_attrs_from_message(msg) | {
-            "messaging.message.body": msg.body.decode()
+            "messaging.message.body": msg.body.decode(errors="replace")
         }
 
 
