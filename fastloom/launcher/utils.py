@@ -41,7 +41,7 @@ def _dynamic_import(name: str):
     return app_module
 
 
-def get_app() -> "App":
+def get_app() -> App:
     return _dynamic_import("app").app
 
 

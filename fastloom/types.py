@@ -83,7 +83,7 @@ class Str[T](str):
     ):
         adapter = TypeAdapter(cls.__validator__)
 
-        def validate(v: str) -> "Str[T]":
+        def validate(v: str) -> Str[T]:
             validated = adapter.validate_python(v)
             return cls(str(validated))
 

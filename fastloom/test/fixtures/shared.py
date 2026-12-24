@@ -65,7 +65,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
 
 @pytest.hookimpl(optionalhook=True)
-def pytest_configure_node(node: "WorkerController") -> None:
+def pytest_configure_node(node: WorkerController) -> None:
     node.workerinput[_WORKERINPUT_KEY] = {
         name: container.model_dump()
         for name, container in node.config.stash.get(_SHARED, {}).items()

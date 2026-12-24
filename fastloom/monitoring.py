@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import logging
 import os
@@ -117,7 +115,7 @@ def _set_user_attributes_to_span(span: Span, token: str):
             "user_id": payload["sub"],
             "tenant": payload["owner"],
         }
-    except (jwt.PyJWTError, KeyError):
+    except jwt.PyJWTError, KeyError:
         return
     span.set_attributes(attrs)
 

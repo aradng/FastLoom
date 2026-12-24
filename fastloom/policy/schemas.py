@@ -29,7 +29,7 @@ def valid(value: str) -> bool:
         return False
     try:
         RULE_ADAPTER.validate_python(ast.literal_eval(value), strict=True)
-    except (ValueError, SyntaxError, TypeError):
+    except ValueError, SyntaxError, TypeError:
         return False
     return True
 

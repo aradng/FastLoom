@@ -16,8 +16,8 @@ from fastloom.types import NoneField
 
 
 def _file_to_path(
-    file: "str | dict[str, Any] | RequiredMediaPath | OptionalFileField",
-) -> "MediaPath":
+    file: str | dict[str, Any] | RequiredMediaPath | OptionalFileField,
+) -> MediaPath:
     if file is None:
         return None
 
@@ -109,4 +109,4 @@ FileField = Annotated[
 
 OptionalFileField = Annotated[FileField | None, Field(None)]
 
-FileFind = Generator[FileField, Any, None]
+FileFind = Generator[FileField, Any]

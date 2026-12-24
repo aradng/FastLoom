@@ -50,7 +50,7 @@ def patched_settings[V: BaseModel, T: BaseModel](
 def tc_context[V: BaseModel, T: BaseModel](
     service_settings: T,
     tenant_settings: MutableMapping[str, V] | None = None,
-) -> "Generator[Configs[BaseModel, BaseModel]]":
+) -> Generator[Configs[BaseModel, BaseModel]]:
     from fastloom.tenant.settings import Configs
 
     with patched_settings(service_settings, tenant_settings):
@@ -64,7 +64,7 @@ def tc_context[V: BaseModel, T: BaseModel](
 @contextmanager
 def override_fields(
     **field_updates: object,
-) -> "Generator[Configs[BaseModel, BaseModel]]":
+) -> Generator[Configs[BaseModel, BaseModel]]:
     """Patch `general` fields only, for the `with` block — cheaper than
     rebuilding via `tc_context` since it skips re-running Mongo/Redis setup.
 

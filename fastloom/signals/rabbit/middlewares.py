@@ -33,7 +33,7 @@ def message_body_to_str(message_body) -> str:
 class RabbitPayloadTelemetrySettingsProvider(RabbitTelemetrySettingsProvider):
     def get_publish_attrs_from_cmd(
         self,
-        kwargs: "RabbitPublishCommand",
+        kwargs: RabbitPublishCommand,
     ) -> dict[str, Any]:
         ret = super().get_publish_attrs_from_cmd(kwargs)
         try:
@@ -43,7 +43,7 @@ class RabbitPayloadTelemetrySettingsProvider(RabbitTelemetrySettingsProvider):
         return ret | {"messaging.message.body": message_body_str}
 
     def get_consume_attrs_from_message(
-        self, msg: "StreamMessage[IncomingMessage]"
+        self, msg: StreamMessage[IncomingMessage]
     ) -> dict[str, Any]:
         return super().get_consume_attrs_from_message(msg) | {
             "messaging.message.body": msg.body.decode(errors="replace")

@@ -14,7 +14,7 @@ class KafkaBootstrapServers(str):
     def __get_pydantic_core_schema__(
         cls, source: Any, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
-        def validate(v: str) -> "KafkaBootstrapServers":
+        def validate(v: str) -> KafkaBootstrapServers:
             v = v.removeprefix("kafka://")
             servers = [str(HostPort.model_validate(s)) for s in v.split(",")]
             return cls(",".join(servers))
