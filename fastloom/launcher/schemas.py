@@ -106,14 +106,10 @@ class App(BaseModel):
 
     def load_mounts(self, app: FastAPI):
         prefix = Configs[FastAPISettings].general.API_PREFIX  # type: ignore[misc]
-        for mount in self.mounts:
-            path = mount[0]
-            if not f"{path.rstrip('/')}/".startswith(f"{prefix}/"):
+        for path, asgi_app, *name in self.mounts:
+            if path != prefix and not path.startswith(f"{prefix}/"):
                 path = prefix + path
-            if len(mount) == 3:
-                app.mount(path, mount[1], mount[2])
-            else:
-                app.mount(path, mount[1])
+            app.mount(path, asgi_app, name[0] if name else None)
 
     async def load(self):
         await self.load_db()
