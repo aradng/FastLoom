@@ -61,18 +61,10 @@ def drop_mcp_client_errors(
 
     from httpx2 import HTTPStatusError
 
-    http_errors: tuple[type[Exception], ...] = (HTTPStatusError,)
-    try:
-        from httpx import HTTPStatusError as LegacyHTTPStatusError
-    except ImportError:
-        pass
-    else:
-        http_errors = (HTTPStatusError, LegacyHTTPStatusError)
-
     logged: BaseException = exc_info[1]
     for exc in (logged, logged.__cause__):
-        if isinstance(exc, http_errors):
-            code = exc.response.status_code  # type: ignore[attr-defined]
+        if isinstance(exc, HTTPStatusError):
+            code = exc.response.status_code
             return None if 400 <= code < 500 else event
     return event
 
