@@ -2,10 +2,10 @@ from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
 import httpx2
+import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2, OpenIdConnect
 from fastapi.security.utils import get_authorization_scheme_param
-from jose.jwt import get_unverified_claims
 from starlette.requests import HTTPConnection
 
 from fastloom.auth import Claims
@@ -77,7 +77,9 @@ class OptionalJWTAuth:
 
     @classmethod
     def _parse_token(cls, token: str) -> UserClaims:
-        return UserClaims.model_validate(get_unverified_claims(token))
+        return UserClaims.model_validate(
+            jwt.decode(token, options={"verify_signature": False})
+        )
 
     async def _validate_token(
         self, token: str, connection: HTTPConnection
