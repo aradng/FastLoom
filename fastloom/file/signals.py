@@ -1,7 +1,13 @@
 from collections.abc import Callable, Coroutine
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
-from beanie.operators import Set
+if TYPE_CHECKING:
+    from beanie.operators import Set
+else:
+    try:
+        from beanie.operators import Set
+    except ImportError:
+        Set = None
 
 from fastloom.file.models import FileReference
 from fastloom.file.schema import FileMessage

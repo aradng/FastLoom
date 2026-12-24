@@ -18,14 +18,10 @@ from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.tenant.handler import init_settings_endpoints
 
 if TYPE_CHECKING:
-    from beanie import View
-    from beanie.odm.documents import Document
-    from beanie.odm.union_doc import UnionDoc
+    from beanie import Document, UnionDoc, View
 else:
     try:
-        from beanie import View
-        from beanie.odm.documents import Document
-        from beanie.odm.union_doc import UnionDoc
+        from beanie import Document, UnionDoc, View
     except ImportError:
         from pydantic import BaseModel as Document
         from pydantic import BaseModel as UnionDoc

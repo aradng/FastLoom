@@ -42,7 +42,7 @@ else:
             return decorator
 
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 
 from fastloom.signals.rabbit.depends import RabbitSubscriber
 
@@ -74,13 +74,22 @@ class BaseDocumentSignal(Document):
     )
     _PROJECT_NAME: str = ""
 
-    @model_validator(mode="after")
-    def validate_state_management(self):
-        self.get_settings().use_revision = True
-        self.get_settings().use_state_management = True
-        self.get_settings().state_management_save_previous = True
-        self.check_state_management()  # TODO: unsure which to keep
-        return self
+    class Settings:
+        use_revision = True
+        use_state_management = True
+        state_management_save_previous = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        settings = cls.__dict__.get("Settings")
+        if settings is not None:
+            for attr in (
+                "use_revision",
+                "use_state_management",
+                "state_management_save_previous",
+            ):
+                if not hasattr(settings, attr):
+                    setattr(settings, attr, True)
 
     async def _publish(self, message: SignalMessage):
         if self.revision_id is None:
@@ -124,8 +133,8 @@ class BaseDocumentSignal(Document):
 
 class SignalsInsert(BaseDocumentSignal):
     @after_event(Insert)
-    async def _publish_post_insert(cls):
-        await cls.publish_post_insert()
+    async def _publish_post_insert(self):
+        await self.publish_post_insert()
 
     async def publish_post_insert(self):
         await self._publish(

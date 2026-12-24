@@ -80,14 +80,14 @@ async def init_db(
 
 async def destroy_db(
     database_name: str,
-    models: list[Document],
+    models: Sequence[type[Document] | type[UnionDoc] | type[View]],
     mongo_uri: str,
     drop_database: bool = False,
 ):
-    client = await get_mongo_client(mongo_uri)
-    db = client[database_name]
-    if not drop_database:
-        for model in models[1:]:  # Skip pre-populated Province collection
-            await db.drop_collection(model.Settings.name)
-    else:
-        await client.drop_database(database_name)
+    async with await get_mongo_client(mongo_uri) as client:
+        if not drop_database:
+            db = client[database_name]
+            for model in models:
+                await db.drop_collection(model.get_collection_name())
+        else:
+            await client.drop_database(database_name)

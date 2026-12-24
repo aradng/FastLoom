@@ -1,8 +1,23 @@
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
-from beanie import Document
 from pydantic import model_validator
-from pymongo import IndexModel
+
+if TYPE_CHECKING:
+    from beanie import Document
+    from pymongo import IndexModel
+else:
+    try:
+        from beanie import Document
+        from pymongo import IndexModel
+    except ImportError:
+        from pydantic import BaseModel
+
+        class Document(BaseModel): ...
+
+        def IndexModel(*args, **kwargs):
+            return None
+
 
 from fastloom.db.schemas import CreatedUpdatedAtSchema
 from fastloom.file.schema import (

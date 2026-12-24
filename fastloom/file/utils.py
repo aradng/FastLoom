@@ -1,4 +1,12 @@
-from beanie import PydanticObjectId
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from beanie import PydanticObjectId
+else:
+    try:
+        from beanie import PydanticObjectId
+    except ImportError:
+        PydanticObjectId = str
 
 from fastloom.file.models import FileReference
 from fastloom.file.schema import FileIn
