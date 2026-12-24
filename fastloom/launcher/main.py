@@ -9,7 +9,6 @@ from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
 
-from fastloom.auth.depends import close_iam_client
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
 from fastloom.i18n.depends import get_language
@@ -52,10 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await Migrator().run()
 
-    try:
-        yield
-    finally:
-        await close_iam_client()
+    yield
 
 
 @lru_cache

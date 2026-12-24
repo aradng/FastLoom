@@ -1,5 +1,4 @@
 from collections.abc import Callable, Coroutine
-from functools import lru_cache
 from typing import Annotated, Any
 
 import httpx
@@ -12,17 +11,6 @@ from starlette.requests import HTTPConnection
 from fastloom.auth import Claims
 from fastloom.auth.schemas import UserClaims
 from fastloom.auth.settings import IAMSettings, IntrospectionResponse
-
-
-@lru_cache
-def get_iam_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient()
-
-
-async def close_iam_client() -> None:
-    if get_iam_client.cache_info().currsize:
-        await get_iam_client().aclose()
-        get_iam_client.cache_clear()
 
 
 class OptionalJWTAuth:
@@ -47,10 +35,11 @@ class OptionalJWTAuth:
     async def _introspect(
         self, token: Annotated[str, Depends(_security_scheme)]
     ):
-        response: httpx.Response = await get_iam_client().post(
-            f"{self.settings.IAM_SIDECAR_URL}/introspect",
-            json=dict(token=token),
-        )
+        async with httpx.AsyncClient() as client:
+            response: httpx.Response = await client.post(
+                f"{self.settings.IAM_SIDECAR_URL}/introspect",
+                json=dict(token=token),
+            )
         if response.status_code != 200:
             raise HTTPException(status_code=403, detail=response.text)
         data = IntrospectionResponse.model_validate(response.json())
@@ -67,14 +56,15 @@ class OptionalJWTAuth:
         connection: HTTPConnection,
         token: Annotated[str, Depends(_security_scheme)],
     ) -> None:
-        response: httpx.Response = await get_iam_client().post(
-            url=f"{self.settings.IAM_SIDECAR_URL}/acl",
-            json={
-                "token": token,
-                "endpoint": connection.url.path,
-                "method": connection.scope.get("method", "GET"),
-            },
-        )
+        async with httpx.AsyncClient() as client:
+            response: httpx.Response = await client.post(
+                url=f"{self.settings.IAM_SIDECAR_URL}/acl",
+                json={
+                    "token": token,
+                    "endpoint": connection.url.path,
+                    "method": connection.scope.get("method", "GET"),
+                },
+            )
 
         if response.status_code != 200:
             raise HTTPException(status_code=403, detail=response.text)

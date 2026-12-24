@@ -5,7 +5,6 @@ import pytest
 from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 
-from fastloom.auth import depends as auth_depends
 from fastloom.auth.depends import OptionalJWTAuth
 from fastloom.auth.schemas import UserClaims
 from fastloom.auth.settings import IAMSettings
@@ -49,8 +48,14 @@ def test_jwt_auth_supports_websockets(monkeypatch) -> None:
             200, json={"active": True} if path == "/introspect" else True
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(auth_depends, "get_iam_client", lambda: client)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *a, **kw: real_client(
+            *a, transport=httpx.MockTransport(handler), **kw
+        ),
+    )
 
     auth = OptionalJWTAuth(settings)
     app = FastAPI()
