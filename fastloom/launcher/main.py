@@ -8,9 +8,11 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
+from starlette.routing import Route
 
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
+from fastloom.constants import MCP_PATH
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -66,6 +68,7 @@ def app():
         lifespans.append(mcp_lifespan)
     fastapi_settings = Configs[FastAPISettings].general
     api_prefix = fastapi_settings.API_PREFIX
+    docs = fastapi_settings.DOCS_ENABLED
 
     with InitMonitoring(
         Configs[ObservabilitySettings].general,
@@ -82,23 +85,11 @@ def app():
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
-            docs_url=(
-                f"{api_prefix}/docs" if fastapi_settings.DOCS_ENABLED else None
-            ),
-            redoc_url=(
-                f"{api_prefix}/redoc"
-                if fastapi_settings.DOCS_ENABLED
-                else None
-            ),
-            openapi_url=(
-                f"{api_prefix}/openapi.json"
-                if fastapi_settings.DOCS_ENABLED
-                else None
-            ),
+            docs_url=f"{api_prefix}/docs" if docs else None,
+            redoc_url=f"{api_prefix}/redoc" if docs else None,
+            openapi_url=f"{api_prefix}/openapi.json" if docs else None,
             swagger_ui_oauth2_redirect_url=(
-                f"{api_prefix}/docs/oauth2-redirect"
-                if fastapi_settings.DOCS_ENABLED
-                else None
+                f"{api_prefix}/docs/oauth2-redirect" if docs else None
             ),
         )
         app.add_middleware(
@@ -119,7 +110,14 @@ def app():
             isinstance(Configs[MCPSettings].general, MCPSettings)
             and Configs[MCPSettings].general.MCP_ENABLED
         ):
-            app.mount(api_prefix, get_mcp_asgi())
+            app.router.routes.append(
+                Route(
+                    f"{api_prefix}{MCP_PATH}",
+                    endpoint=get_mcp_asgi(),
+                    methods=["GET", "POST", "DELETE", "OPTIONS"],
+                    include_in_schema=False,
+                )
+            )
         if isinstance(Configs[RabbitSubscriptable].general, RabbitmqSettings):
             app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):

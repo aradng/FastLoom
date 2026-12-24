@@ -26,7 +26,7 @@ class ObservabilitySettings(MonitoringSettings, OtelConfig):
 
 `OtelConfig` exposes the standard OTel exporter env vars (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_LOGS_EXPORTER`, etc.) and copies them into `os.environ` at startup. Every field is `EnvBackend[T]` — it reads from the env var of the same name if set, otherwise from the literal default.
 
-`FastAPISettings.EXCLUDED_ENDPOINTS` is a tuple of regex patterns (default: `r"/api/\w+/healthcheck"`, `r"/healthcheck"`) that should not be traced. The launcher installs `SuppressOtelForPathsMiddleware` for those patterns.
+`FastAPISettings.EXCLUDED_ENDPOINTS` is a tuple of regex patterns (default: `r"/api/\w+/healthcheck"`, `r"/healthcheck"`) that should not be traced. The launcher passes them to FastAPI's native `telemetry["exclude"]` (to skip HTTP/operation spans and metrics) and installs `SuppressOtelForPathsMiddleware` (to suppress downstream DB/Redis/HTTP spans).
 
 ## What gets enabled
 
@@ -35,13 +35,14 @@ class ObservabilitySettings(MonitoringSettings, OtelConfig):
 1. If `SENTRY_ENABLED=1`, calls `sentry_sdk.init(...)` with traces + profiling enabled (`profile_lifecycle="trace"`, `traces_sample_rate=1.0`). PydanticAI and FastMCP integrations are added automatically when those modules are importable.
 2. If `OTEL_ENABLED=1`, calls `logfire.configure(...)` with `send_to_logfire="if-token-present"` (no Logfire token in env → no upload), plus the OTLP metrics reader when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 3. Calls every instrument in `only=` (your `additional_instruments` + auto-inferred ones).
-4. On `monitor.instrument(app, ...)` (called last by the launcher), runs `instrument_fastapi(app, ...)` so middlewares and routes are visible.
+4. `monitor.fastapi_telemetry(fastapi_settings)` builds the `TelemetryConfig` passed to `FastAPI(telemetry=...)`.
+5. On `monitor.instrument(app, ...)` (called last by the launcher), runs `instrument_fastapi(app, ...)` to attach `UserSpanAttributesMiddleware`, `SuppressOtelForPathsMiddleware`, and the HTTP exception span handler.
 
 `infer_instruments(Settings)` enables:
 
 | Triggered by | Instrument |
 |--------------|------------|
-| `httpx` importable | `HTTPX` |
+| always (core dependency) | `HTTPX` |
 | `RedisSettings` in mixin chain | `REDIS` |
 | `RabbitmqSettings` in mixin chain | `RABBIT` |
 | `MongoSettings` in mixin chain | `MONGODB` |

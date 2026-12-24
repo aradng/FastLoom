@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import json
 import logging
@@ -12,7 +14,7 @@ import logfire
 from jose.exceptions import JWTError
 from jose.jwt import get_unverified_claims
 from opentelemetry import metrics, trace
-from opentelemetry.context import attach, detach, set_value
+from opentelemetry.context import attach, detach, get_value, set_value
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
     OTLPMetricExporter,
 )
@@ -26,7 +28,6 @@ from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
 from fastloom.extras import (
     FASTMCP_INSTALLED,
-    HTTPX_INSTALLED,
     PYDANTIC_AI_INSTALLED,
 )
 from fastloom.observability.settings import ObservabilitySettings, OtelConfig
@@ -37,11 +38,14 @@ from fastloom.tenant.protocols import TenantMonitoringSchema
 if TYPE_CHECKING:
     with contextlib.suppress(ImportError):
         from fastapi import FastAPI
+        from fastapi.security.utils import get_authorization_scheme_param
         from fastapi.telemetry import TelemetryConfig
+        from starlette.types import ASGIApp, Receive, Scope, Send
 
 if not TYPE_CHECKING:
     try:
         from fastapi import FastAPI
+        from fastapi.security.utils import get_authorization_scheme_param
     except ImportError:
         from typing import Any as FastAPI
 
@@ -103,8 +107,8 @@ def get_metrics_reader() -> PeriodicExportingMetricReader:
     return PeriodicExportingMetricReader(OTLPMetricExporter())
 
 
-def _get_authorization_header(scopes: dict[str, Any]) -> str | None:
-    headers: dict[str, Any] = {
+def _get_authorization_header(scopes: MutableMapping[str, Any]) -> str | None:
+    headers: dict[str, str] = {
         key.lower().decode("latin-1"): value.decode("latin-1")
         for key, value in scopes["headers"]
     }
@@ -116,11 +120,14 @@ def _get_authorization_header(scopes: dict[str, Any]) -> str | None:
 def _set_user_attributes_to_span(span: Span, token: str):
     try:
         payload: dict[str, Any] = get_unverified_claims(token)
-        span.set_attribute("username", payload["name"])
-        span.set_attribute("user_id", payload["sub"])
-        span.set_attribute("tenant", payload["owner"])
+        attrs = {
+            "username": payload["name"],
+            "user_id": payload["sub"],
+            "tenant": payload["owner"],
+        }
     except (JWTError, KeyError):
         return
+    span.set_attributes(attrs)
 
 
 def _scope_matcher(
@@ -129,53 +136,61 @@ def _scope_matcher(
     compiled = tuple(re.compile(p) for p in patterns)
 
     def _matches(scope: MutableMapping[str, Any]) -> bool:
-        if scope.get("type") not in ("http", "websocket"):
+        if scope["type"] not in ("http", "websocket"):
             return False
-        path = str(scope.get("path", ""))
-        return any(pattern.search(path) for pattern in compiled)
+        return any(pattern.search(scope["path"]) for pattern in compiled)
 
     return _matches
 
 
 class SuppressOtelForPathsMiddleware:
-    def __init__(self, app, patterns: tuple[re.Pattern | str, ...]):
+    def __init__(
+        self, app: ASGIApp, patterns: tuple[re.Pattern | str, ...]
+    ) -> None:
         self.app = app
         self._matches = _scope_matcher(patterns)
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
         if not self._matches(scope):
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
+            return
 
         token = attach(set_value(_SUPPRESS_INSTRUMENTATION_KEY, True))
         try:
-            return await self.app(scope, receive, send)
+            await self.app(scope, receive, send)
         finally:
             detach(token)
 
 
 class UserSpanAttributesMiddleware:
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
-        if scope["type"] in ("http", "websocket"):
-            from fastapi.security.utils import get_authorization_scheme_param
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] not in ("http", "websocket") or get_value(
+            _SUPPRESS_INSTRUMENTATION_KEY
+        ):
+            await self.app(scope, receive, send)
+            return
 
-            span = trace.get_current_span()
-            if (
-                span.is_recording()
-                and (auth_header := _get_authorization_header(scope))
-                is not None
-            ):
-                scheme, param = get_authorization_scheme_param(auth_header)
-                if scheme.lower() == "bearer":
-                    _set_user_attributes_to_span(span, param)
-        return await self.app(scope, receive, send)
+        span = trace.get_current_span()
+        if (
+            span.is_recording()
+            and (auth_header := _get_authorization_header(scope)) is not None
+        ):
+            scheme, param = get_authorization_scheme_param(auth_header)
+            if scheme.lower() == "bearer":
+                _set_user_attributes_to_span(span, param)
+        await self.app(scope, receive, send)
 
 
 def build_fastapi_telemetry(
     settings: FastAPISettings | None = None, *, enabled: bool = True
-) -> "TelemetryConfig":
+) -> TelemetryConfig:
     if not enabled:
         return {
             "tracing": False,
@@ -186,7 +201,6 @@ def build_fastapi_telemetry(
 
     telemetry: TelemetryConfig = {
         "auto_configure": False,
-        "meter_provider": metrics.get_meter_provider(),
     }
     if settings is not None and settings.EXCLUDED_ENDPOINTS:
         telemetry["exclude"] = _scope_matcher(settings.EXCLUDED_ENDPOINTS)
@@ -314,7 +328,6 @@ class Instruments(Enum):
 
 def instrument_otel(
     settings: TenantMonitoringSchema,
-    app: FastAPI | None = None,
     only: Sequence[Instruments] = (),
     sampling: logfire.SamplingOptions | None = None,
 ):
@@ -333,8 +346,6 @@ def instrument_otel(
     )
 
     instrument_logging(settings)
-    if app:
-        instrument_fastapi(app)
     for item in only:
         instrument: Instruments
         args: Sequence[Any] | None = None
@@ -356,9 +367,7 @@ def infer_broker_instruments(settings: BaseModel) -> list[Instruments]:
 
 
 def infer_instruments[T: BaseModel](settings: T) -> list[Instruments]:
-    instruments: list[Instruments] = []
-    if HTTPX_INSTALLED:
-        instruments.append(Instruments.HTTPX)
+    instruments: list[Instruments] = [Instruments.HTTPX]
     if isinstance(settings, RedisSettings):
         instruments.append(Instruments.REDIS)
     if isinstance(settings, MongoSettings):
@@ -415,9 +424,9 @@ class InitMonitoring:
 
     def fastapi_telemetry(
         self, settings: FastAPISettings | None = None
-    ) -> "TelemetryConfig":
+    ) -> TelemetryConfig:
         return build_fastapi_telemetry(
-            settings, enabled=bool(int(self.settings.OTEL_ENABLED))
+            settings, enabled=bool(self.settings.OTEL_ENABLED)
         )
 
     def instrument(

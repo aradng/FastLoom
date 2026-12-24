@@ -50,7 +50,7 @@ App(
 ```
 
 - **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered under `API_PREFIX` (`include_router(router, prefix=API_PREFIX + prefix, tags=[openapi_tag])`).
-- **`internal_routes`** — same tuple shape as `routes`, registered bare on `/` (never under `API_PREFIX`), for in-cluster-only endpoints that the edge gateway must not expose.
+- **`internal_routes`** — same tuple shape as `routes`, registered bare on `/` (never under `API_PREFIX`) with `include_in_schema=False`, for in-cluster-only endpoints that the edge gateway and OpenAPI/MCP must not expose.
 - **`mounts`** — sub-ASGI apps mounted under `API_PREFIX` (unless the path already starts with `API_PREFIX`). Tuple is `(path, app)` or `(path, app, name)`.
 - **`models_module`** — a package whose submodules each contain `beanie.Document` / `View` / `UnionDoc` subclasses. The launcher walks it via `pkgutil.iter_modules` and registers everything for Beanie.
 - **`models`** — explicit list; takes precedence over `models_module`.
@@ -66,7 +66,7 @@ App(
 
 ## Startup order (load-bearing)
 
-`fastloom/launcher/main.py:48-105` runs these steps in this exact order:
+`fastloom/launcher/main.py` (`app()`) runs these steps in this exact order:
 
 1. Construct `Configs(Settings, TenantSettings)` and load `tenants.yaml`.
 2. If `Settings` inherits `LoggingSettings`, call `setup_logging`.
@@ -74,7 +74,7 @@ App(
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
 6. Build the FastAPI instance with native OpenTelemetry config (`monitor.fastapi_telemetry(...)`) and docs/OpenAPI URLs under `API_PREFIX` (`/api/<PROJECT_NAME>/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`).
-7. Register CORS, exception handlers, healthcheck routes (both bare `/healthcheck` and `{API_PREFIX}/healthcheck`), system endpoints (bare on `/`, and under `API_PREFIX` when `SETTINGS_PUBLIC=True`), then `routes` (under `API_PREFIX`), `internal_routes` (bare on `/`), `mounts` (under `API_PREFIX`), MCP mount (at `API_PREFIX`), and RabbitSubscriber/KafkaSubscriber routers (AsyncAPI under `API_PREFIX`).
+7. Register CORS, exception handlers, healthcheck routes (both bare `/healthcheck` and `{API_PREFIX}/healthcheck`, with only the public path in OpenAPI), system endpoints (bare on `/` with `include_in_schema=False`, and under `API_PREFIX` when `SETTINGS_PUBLIC=True`), then `routes` (under `API_PREFIX`), `internal_routes` (bare on `/`, excluded from OpenAPI), `mounts` (under `API_PREFIX`), MCP exact route (at `{API_PREFIX}/mcp`), and RabbitSubscriber/KafkaSubscriber routers (AsyncAPI under `API_PREFIX`).
 8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound, then eagerly compiles included route contexts via `iter_route_contexts(app.routes)` so route annotations validate at startup rather than lazily on the first request.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.

@@ -1,7 +1,8 @@
 from unittest.mock import Mock
 
+import httpx
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.testclient import TestClient
 from opentelemetry.context import get_value
 from opentelemetry.instrumentation.utils import _SUPPRESS_INSTRUMENTATION_KEY
@@ -12,6 +13,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 
 from fastloom.monitoring import (
+    InitMonitoring,
     Instruments,
     build_fastapi_telemetry,
     drop_mcp_client_errors,
@@ -24,7 +26,7 @@ from fastloom.observability.settings import ObservabilitySettings
 from fastloom.settings.base import FastAPISettings
 from fastloom.signals.kafka.settings import KafkaSettings
 from fastloom.signals.rabbit.settings import RabbitmqSettings
-from fastloom.test.utils import generate_token
+from fastloom.test.utils import generate_token, token_to_header
 
 
 class _HybridSettings(
@@ -186,13 +188,27 @@ def test_instruments_are_enum_members() -> None:
     assert all(callable(instrument.value) for instrument in Instruments)
 
 
-def test_build_fastapi_telemetry_disabled() -> None:
+def test_build_fastapi_telemetry_options() -> None:
     assert build_fastapi_telemetry(enabled=False) == {
         "tracing": False,
         "metrics": False,
         "logs": False,
         "auto_configure": False,
     }
+    assert build_fastapi_telemetry() == {"auto_configure": False}
+    assert build_fastapi_telemetry(
+        FastAPISettings(PROJECT_NAME="demo", EXCLUDED_ENDPOINTS=())
+    ) == {"auto_configure": False}
+
+    disabled_monitor = InitMonitoring(_observability_settings(OTEL_ENABLED=0))
+    assert disabled_monitor.fastapi_telemetry()["tracing"] is False
+    enabled_monitor = InitMonitoring(_observability_settings(OTEL_ENABLED=1))
+    enabled_cfg = enabled_monitor.fastapi_telemetry(
+        FastAPISettings(PROJECT_NAME="demo")
+    )
+    assert enabled_cfg["auto_configure"] is False
+    assert "meter_provider" not in enabled_cfg
+    assert callable(enabled_cfg["exclude"])
 
 
 def test_native_fastapi_telemetry_tags_user_and_excludes_paths() -> None:
@@ -200,7 +216,7 @@ def test_native_fastapi_telemetry_tags_user_and_excludes_paths() -> None:
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     settings = FastAPISettings(PROJECT_NAME="demo")
-    telemetry = build_fastapi_telemetry(settings, enabled=True)
+    telemetry = build_fastapi_telemetry(settings)
     telemetry["tracer_provider"] = provider
 
     app = FastAPI(telemetry=telemetry)
@@ -216,34 +232,127 @@ def test_native_fastapi_telemetry_tags_user_and_excludes_paths() -> None:
         suppressed.append(bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)))
         return {"status": "ok"}
 
+    @app.get("/api/demo/healthcheck")
+    async def prefixed_healthcheck() -> dict[str, str]:
+        suppressed.append(bool(get_value(_SUPPRESS_INSTRUMENTATION_KEY)))
+        return {"status": "ok"}
+
     @app.get("/boom")
     async def boom() -> None:
         raise HTTPException(status_code=418, detail="teapot")
 
+    @app.websocket("/ws")
+    async def ws_endpoint(ws: WebSocket) -> None:
+        await ws.accept()
+        await ws.send_text("ok")
+        await ws.close()
+
     instrument_fastapi(app, settings)
     token = generate_token('{"name": "Alice", "sub": "u-1", "owner": "acme"}')
+    incomplete_token = generate_token('{"name": "Bob", "sub": "u-2"}')
 
     with TestClient(app) as client:
         assert (
-            client.get(
-                "/items", headers={"Authorization": f"Bearer {token}"}
-            ).status_code
+            client.get("/items", headers=token_to_header(token)).status_code
             == 200
         )
         assert client.get("/healthcheck").status_code == 200
-        assert client.get("/boom").status_code == 418
+        assert client.get("/api/demo/healthcheck").status_code == 200
+        boom_res = client.get("/boom")
+        assert boom_res.status_code == 418
+        assert boom_res.json() == {"detail": "teapot"}
+        with client.websocket_connect(
+            "/ws", headers=token_to_header(token)
+        ) as ws:
+            assert ws.receive_text() == "ok"
 
-    assert suppressed == [False, True]
-    spans = exporter.get_finished_spans()
+        for bad_headers in (
+            {},
+            {"Authorization": "Basic dXNlcjpwYXNz"},
+            {"Authorization": "Bearer not-a-jwt"},
+            token_to_header(incomplete_token),
+        ):
+            assert client.get("/items", headers=bad_headers).status_code == 200
+
+    assert suppressed == [False, True, True, False, False, False, False]
     http_spans = [
-        s for s in spans if s.attributes and "http.route" in s.attributes
+        s
+        for s in exporter.get_finished_spans()
+        if s.attributes and "http.route" in s.attributes
     ]
     routes = {
         s.attributes["http.route"]: s for s in http_spans if s.attributes
     }
     assert "/healthcheck" not in routes
-    assert routes["/items"].attributes["username"] == "Alice"
-    assert routes["/items"].attributes["user_id"] == "u-1"
-    assert routes["/items"].attributes["tenant"] == "acme"
+    assert "/api/demo/healthcheck" not in routes
     assert routes["/boom"].attributes["http.status_text"] == "teapot"
     assert routes["/boom"].attributes["otel.status_code"] == "ERROR"
+
+    items_spans = [
+        s
+        for s in http_spans
+        if s.attributes and s.attributes["http.route"] == "/items"
+    ]
+    assert items_spans[0].attributes["username"] == "Alice"
+    assert items_spans[0].attributes["user_id"] == "u-1"
+    assert items_spans[0].attributes["tenant"] == "acme"
+    for span in items_spans[1:]:
+        assert "username" not in span.attributes
+        assert "tenant" not in span.attributes
+
+    ws_spans = [
+        s
+        for s in exporter.get_finished_spans()
+        if s.attributes
+        and s.attributes.get("username") == "Alice"
+        and s.attributes.get("http.route") != "/items"
+    ]
+    assert ws_spans
+
+
+async def test_excluded_path_detaches_and_leaves_caller_span() -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    settings = FastAPISettings(
+        PROJECT_NAME="demo",
+        EXCLUDED_ENDPOINTS=(r"/healthcheck", r"/excluded-fail"),
+    )
+    telemetry = build_fastapi_telemetry(settings)
+    telemetry["tracer_provider"] = provider
+
+    app = FastAPI(telemetry=telemetry)
+
+    @app.get("/healthcheck")
+    async def healthcheck() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/excluded-fail")
+    async def excluded_fail() -> None:
+        raise RuntimeError("boom")
+
+    instrument_fastapi(app, settings)
+    token = generate_token('{"name": "Alice", "sub": "u-1", "owner": "acme"}')
+    tracer = provider.get_tracer(__name__)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=True),
+        base_url="http://testserver",
+    ) as client:
+        with tracer.start_as_current_span("caller-span"):
+            res = await client.get(
+                "/healthcheck", headers=token_to_header(token)
+            )
+            assert res.status_code == 200
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await client.get("/excluded-fail")
+
+    assert not get_value(_SUPPRESS_INSTRUMENTATION_KEY)
+    caller_spans = [
+        s for s in exporter.get_finished_spans() if s.name == "caller-span"
+    ]
+    assert len(caller_spans) == 1
+    assert "username" not in (caller_spans[0].attributes or {})
+    assert "user_id" not in (caller_spans[0].attributes or {})
+    assert "tenant" not in (caller_spans[0].attributes or {})

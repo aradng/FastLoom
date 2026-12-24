@@ -856,7 +856,7 @@ wheels = [
 
 [[package]]
 name = "fastloom"
-version = "0.5.14"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },

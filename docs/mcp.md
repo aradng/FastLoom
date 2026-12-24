@@ -6,7 +6,7 @@ Fastloom can mount a FastMCP ASGI app inside your FastAPI service when the optio
 
 - `fastloom.mcp.settings.MCPSettings` — `MCP_ENABLED`, `MCP_OPENAPI`, `MCP_SESSION_STORE_ENABLED`.
 - `fastloom.mcp.lifehooks.get_mcp` — the `FastMCP` singleton (lru-cached).
-- `fastloom.mcp.lifehooks.get_mcp_asgi` — its ASGI app, mounted at `/mcp` inside the MCP root.
+- `fastloom.mcp.lifehooks.get_mcp_asgi` — its ASGI app, registered at `<API_PREFIX>/mcp`.
 - `fastloom.mcp.lifehooks.mcp_register_app` — registers your FastAPI's OpenAPI spec as an MCP provider.
 - `fastloom.mcp.lifehooks.mcp_lifespan` — composed automatically by the launcher.
 - `fastloom.mcp.auth.ForwardBearerAuth`, `get_mcp_client` — internal HTTP client that forwards the incoming `Authorization` header.
@@ -32,7 +32,7 @@ default:
     MCP_OPENAPI: true   # also expose your FastAPI endpoints as MCP tools
 ```
 
-When `MCP_ENABLED=True`, the launcher mounts `get_mcp_asgi()` at `API_PREFIX`, exposing `<API_PREFIX>/mcp`. The MCP lifespan is composed into the FastAPI lifespan via `combine_lifespans`, so MCP transports start and stop in step with your service.
+When `MCP_ENABLED=True`, the launcher registers `get_mcp_asgi()` on an exact route at `<API_PREFIX>/mcp`. The MCP lifespan is composed into the FastAPI lifespan via `combine_lifespans`, so MCP transports start and stop in step with your service.
 
 ## Defining tools
 

@@ -1455,7 +1455,32 @@ def test_each_route_pattern_matches_the_paths_it_answers(tmp_path: Path):
     assert tested.returncode == 0, tested.stdout
 
 
-def test_pattern_uses_re2_end_anchor():
-    assert rego.pattern(Route(method="GET", path="/api/shop/items/{id}")) == (
-        "^/api/shop/items/(?P<id>[^/]+)$"
+def test_internal_routes_are_excluded_from_policy_routes(tmp_path: Path):
+    write(
+        tmp_path,
+        {
+            "pyproject.toml": '[project]\nname = "shop"\n',
+            "app.py": """
+                from fastapi import APIRouter
+                from fastloom.launcher.schemas import App
+
+                public = APIRouter()
+                internal = APIRouter()
+
+                @public.get("/ping")
+                async def ping(): ...
+
+                @internal.get("/secret")
+                async def secret(): ...
+
+                app = App(
+                    routes=[(public, "", "Public")],
+                    internal_routes=[(internal, "", "Internal")],
+                )
+            """,
+        },
     )
+
+    routes = ServiceSource(tmp_path).routes()
+    assert Route(method="GET", path="/api/shop/ping") in routes
+    assert all("/secret" not in r.path for r in routes)

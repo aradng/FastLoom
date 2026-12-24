@@ -48,7 +48,7 @@ def get_mcp():
 @lru_cache
 def get_mcp_asgi():
     return get_mcp().http_app(
-        MCP_PATH,
+        f"{Configs[MCPSettings].general.API_PREFIX}{MCP_PATH}",
         stateless_http=True,
         middleware=[
             Middleware(

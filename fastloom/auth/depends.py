@@ -62,7 +62,11 @@ class OptionalJWTAuth:
                 json={
                     "token": token,
                     "endpoint": connection.url.path,
-                    "method": connection.scope.get("method", "GET"),
+                    "method": (
+                        connection.scope["method"]
+                        if connection.scope["type"] == "http"
+                        else "GET"
+                    ),
                 },
             )
 

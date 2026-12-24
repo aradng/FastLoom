@@ -25,6 +25,10 @@ def init_healthcheck(
 
         return JSONResponse(content={"status": "ok"})
 
-    app.include_router(router, tags=["Healthcheck"])
-    if prefix:
+    app.include_router(
+        router,
+        tags=["Healthcheck"],
+        include_in_schema=prefix == "",
+    )
+    if prefix != "":
         app.include_router(router, prefix=prefix, tags=["Healthcheck"])

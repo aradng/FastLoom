@@ -44,9 +44,9 @@ CI (`.github/workflows/ci.yaml`) runs prek on every PR and publishes to PyPI on 
 A consuming service has two well-known top-level modules that the launcher imports dynamically via `importlib`:
 
 - `settings.py` must expose a `Settings` class (and optionally `TenantSettings`). These are pydantic models that mix in the capability settings the service needs (e.g. `MongoSettings`, `RabbitmqSettings`, `RedisSettings`, `IAMSettings`, `MCPSettings`, `ObservabilitySettings`, `FastAPISettings`, `LauncherSettings`).
-- `app.py` must expose an `app: fastloom.launcher.schemas.App` instance declaring `routes`, `models_module` (auto-discovered Beanie documents), `signals_module`, `healthchecks`, `mounts`, `lifespan_fn`, `exception_handlers`, and `additional_instruments`.
+- `app.py` must expose an `app: fastloom.launcher.schemas.App` instance declaring `routes`, `internal_routes`, `models_module` (auto-discovered Beanie documents), `signals_module`, `healthchecks`, `mounts`, `lifespan_fn`, `exception_handlers`, and `additional_instruments`.
 
-`fastloom.launcher.main:app` is the FastAPI factory (`launch` runs it via `uvicorn ... --factory`). Startup order, enforced in `main.py`, is **load-bearing**: Rabbit subscriber initializes before `InitMonitoring` so that aio-pika instrumentation can attach; FastAPI instrumentation runs **after** all middlewares/routes are loaded; MCP and the broker each contribute their own lifespan that's combined via `combine_lifespans()` (LIFO entry/exit, merged dict results).
+`fastloom.launcher.main:app` is the FastAPI factory (`launch` runs it via `uvicorn ... --factory`). Startup order, enforced in `main.py`, is **load-bearing**: Rabbit subscriber initializes before `InitMonitoring` so that aio-pika instrumentation can attach; `FastAPI(telemetry=monitor.fastapi_telemetry(...))` wires native OTel; `monitor.instrument(app, …)` attaches user-span, path-suppression, and HTTP-exception middlewares after all routes/middlewares are loaded; `iter_route_contexts(app.routes)` eagerly compiles included route contexts at startup; MCP and the broker each contribute their own lifespan that's combined via `combine_lifespans()` (LIFO entry/exit, merged dict results).
 
 ### Configs / multi-tenancy (`fastloom/tenant/settings.py`)
 
@@ -76,7 +76,7 @@ When adding new optional integrations, follow the same shape and gate runtime in
 
 ### Observability (`fastloom/monitoring.py`)
 
-`InitMonitoring` is a context manager invoked once during app construction. It configures Logfire, Sentry, and OTel from `ObservabilitySettings`, and `infer_instruments()` automatically enables Redis/Rabbit/Mongo/Pydantic-AI instrumentation based on which capability settings classes the service inherits. Pass `otel_sampling: logfire.SamplingOptions` on `App` to override sampling. `monitor.instrument(app, …)` is called **last** in the factory because FastAPI instrumentation must run after middlewares.
+`InitMonitoring` is a context manager invoked once during app construction. It configures Logfire, Sentry, and OTel from `ObservabilitySettings`, and `infer_instruments()` automatically enables HTTPX/Redis/Mongo/Pydantic-AI instrumentation based on which capability settings classes the service inherits. Pass `otel_sampling: logfire.SamplingOptions` on `App` to override sampling. `monitor.fastapi_telemetry(fastapi_settings)` supplies FastAPI's native `telemetry=` config (`auto_configure=False` + `EXCLUDED_ENDPOINTS`), and `monitor.instrument(app, …)` is called **last** in the factory to add `UserSpanAttributesMiddleware`, `SuppressOtelForPathsMiddleware`, and the `StarletteHTTPException` span handler.
 
 ### Database (`fastloom/db/`)
 
@@ -88,7 +88,7 @@ Beanie ODM. Models live in a module registered via `App.models_module`; `get_mod
 
 ### MCP (`fastloom/mcp/`)
 
-When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is mounted at `API_PREFIX` and its lifespan is composed into the FastAPI lifespan. Bearer auth is forwarded via a connector header proxy (see commit `358cd57`).
+When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an exact route at `<API_PREFIX>/mcp` and its lifespan is composed into the FastAPI lifespan. Bearer auth is forwarded via a connector header proxy (see commit `358cd57`).
 
 ### Policy (`fastloom/policy/`)
 
