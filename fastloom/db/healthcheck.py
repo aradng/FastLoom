@@ -10,8 +10,8 @@ async def check_mongo_connection(mongo_uri: str) -> None:
     from pymongo import AsyncMongoClient
 
     try:
-        client: AsyncMongoClient = AsyncMongoClient(mongo_uri, timeoutms=2000)
-        await client.admin.command("ping")
+        async with AsyncMongoClient(mongo_uri, timeoutms=2000) as client:
+            await client.admin.command("ping")
     except Exception as er:
         raise MongoConnectionError(f"MongoDB connection error: {er}") from er
 

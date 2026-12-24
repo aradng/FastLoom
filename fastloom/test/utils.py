@@ -14,6 +14,15 @@ from pydantic import AliasPath, BaseModel
 from fastloom.test.constants import SECRET_KEY
 from fastloom.test.types import ContainerData
 
+_OBJECT_ID_TYPES: tuple[type, ...] = ()
+try:
+    import bson
+    from beanie import PydanticObjectId
+
+    _OBJECT_ID_TYPES = (bson.ObjectId, PydanticObjectId, str)
+except ImportError:
+    pass
+
 if typing.TYPE_CHECKING:
     # from fastloom.file.schemas import FileMessage
 
@@ -51,15 +60,8 @@ def assert_deep_diff(
     Set `key` when evaluating lists to sort the value and the expected based
     on.
     """
-    try:
-        import bson
-        from beanie import PydanticObjectId
-
-        options |= dict(
-            ignore_type_in_groups=[(bson.ObjectId, PydanticObjectId, str)]
-        )
-    except ImportError:
-        ...
+    if _OBJECT_ID_TYPES:
+        options |= dict(ignore_type_in_groups=[_OBJECT_ID_TYPES])
 
     compare_func = None
     group_by = None

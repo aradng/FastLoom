@@ -12,7 +12,6 @@ from typing import (
 if TYPE_CHECKING:
     from beanie import (
         Document,
-        Indexed,
         Insert,
         Replace,
         SaveChanges,
@@ -23,7 +22,6 @@ else:
     try:
         from beanie import (
             Document,
-            Indexed,
             Insert,
             Replace,
             SaveChanges,
@@ -36,9 +34,6 @@ else:
         from pydantic import BaseModel as Replace
         from pydantic import BaseModel as SaveChanges
         from pydantic import BaseModel as Update
-
-        def Indexed() -> type:
-            return str
 
         def before_event(*args, **kwargs):
             def decorator(func):
@@ -134,7 +129,7 @@ class PaginatedResponse[T](BaseModel):
 
 
 class BaseTenantSettingsDocument(CreatedUpdatedAtSchema, Document):
-    id: Annotated[str, Indexed()]  # type: ignore[assignment]
+    id: str  # type: ignore[assignment]
 
     class Settings:
         name = "settings"
