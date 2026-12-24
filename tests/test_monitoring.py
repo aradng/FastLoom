@@ -1,21 +1,19 @@
 from unittest.mock import Mock
 
 import httpx
+import logfire
 import pytest
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.testclient import TestClient
 from opentelemetry.context import get_value
 from opentelemetry.instrumentation.utils import _SUPPRESS_INSTRUMENTATION_KEY
-from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
 from fastloom.monitoring import (
-    InitMonitoring,
     Instruments,
-    build_fastapi_telemetry,
     drop_mcp_client_errors,
     infer_broker_instruments,
     infer_instruments,
@@ -188,38 +186,16 @@ def test_instruments_are_enum_members() -> None:
     assert all(callable(instrument.value) for instrument in Instruments)
 
 
-def test_build_fastapi_telemetry_options() -> None:
-    assert build_fastapi_telemetry(enabled=False) == {
-        "tracing": False,
-        "metrics": False,
-        "logs": False,
-        "auto_configure": False,
-    }
-    assert build_fastapi_telemetry() == {"auto_configure": False}
-    assert build_fastapi_telemetry(
-        FastAPISettings(PROJECT_NAME="demo", EXCLUDED_ENDPOINTS=())
-    ) == {"auto_configure": False}
-
-    disabled_monitor = InitMonitoring(_observability_settings(OTEL_ENABLED=0))
-    assert disabled_monitor.fastapi_telemetry()["tracing"] is False
-    enabled_monitor = InitMonitoring(_observability_settings(OTEL_ENABLED=1))
-    enabled_cfg = enabled_monitor.fastapi_telemetry(
-        FastAPISettings(PROJECT_NAME="demo")
-    )
-    assert enabled_cfg["auto_configure"] is False
-    assert "meter_provider" not in enabled_cfg
-    assert callable(enabled_cfg["exclude"])
-
-
-def test_native_fastapi_telemetry_tags_user_and_excludes_paths() -> None:
+def test_logfire_instrument_fastapi_tags_user_and_excludes_paths() -> None:
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    logfire.configure(
+        send_to_logfire=False,
+        console=False,
+        additional_span_processors=[SimpleSpanProcessor(exporter)],
+    )
     settings = FastAPISettings(PROJECT_NAME="demo")
-    telemetry = build_fastapi_telemetry(settings)
-    telemetry["tracer_provider"] = provider
 
-    app = FastAPI(telemetry=telemetry)
+    app = FastAPI()
     suppressed: list[bool] = []
 
     @app.get("/items")
@@ -305,54 +281,37 @@ def test_native_fastapi_telemetry_tags_user_and_excludes_paths() -> None:
         for s in exporter.get_finished_spans()
         if s.attributes
         and s.attributes.get("username") == "Alice"
-        and s.attributes.get("http.route") != "/items"
+        and s.attributes.get("http.route") == "/ws"
     ]
     assert ws_spans
 
 
-async def test_excluded_path_detaches_and_leaves_caller_span() -> None:
+async def test_excluded_path_detaches_suppression_on_error() -> None:
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
-    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    logfire.configure(
+        send_to_logfire=False,
+        console=False,
+        additional_span_processors=[SimpleSpanProcessor(exporter)],
+    )
     settings = FastAPISettings(
         PROJECT_NAME="demo",
-        EXCLUDED_ENDPOINTS=(r"/healthcheck", r"/excluded-fail"),
+        EXCLUDED_ENDPOINTS=(r"/excluded-fail",),
     )
-    telemetry = build_fastapi_telemetry(settings)
-    telemetry["tracer_provider"] = provider
 
-    app = FastAPI(telemetry=telemetry)
-
-    @app.get("/healthcheck")
-    async def healthcheck() -> dict[str, str]:
-        return {"status": "ok"}
+    app = FastAPI()
 
     @app.get("/excluded-fail")
     async def excluded_fail() -> None:
         raise RuntimeError("boom")
 
     instrument_fastapi(app, settings)
-    token = generate_token('{"name": "Alice", "sub": "u-1", "owner": "acme"}')
-    tracer = provider.get_tracer(__name__)
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app, raise_app_exceptions=True),
         base_url="http://testserver",
     ) as client:
-        with tracer.start_as_current_span("caller-span"):
-            res = await client.get(
-                "/healthcheck", headers=token_to_header(token)
-            )
-            assert res.status_code == 200
-
         with pytest.raises(RuntimeError, match="boom"):
             await client.get("/excluded-fail")
 
     assert not get_value(_SUPPRESS_INSTRUMENTATION_KEY)
-    caller_spans = [
-        s for s in exporter.get_finished_spans() if s.name == "caller-span"
-    ]
-    assert len(caller_spans) == 1
-    assert "username" not in (caller_spans[0].attributes or {})
-    assert "user_id" not in (caller_spans[0].attributes or {})
-    assert "tenant" not in (caller_spans[0].attributes or {})
+    assert exporter.get_finished_spans() == ()

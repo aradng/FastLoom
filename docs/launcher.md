@@ -73,9 +73,9 @@ App(
 3. If `Settings` inherits `RabbitmqSettings`, construct `RabbitSubscriber(...)` **before** monitoring — so aio-pika instrumentation can attach.
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
-6. Build two FastAPI apps sharing `dependency_overrides`, `state`, `openapi`, and native OpenTelemetry config (`monitor.fastapi_telemetry(...)`): a public sub-app mounted at `API_PREFIX` (owning `routes`, `mounts`, docs/OpenAPI, MCP, Rabbit/Kafka routers, `/healthcheck`, and optionally system endpoints when `SETTINGS_PUBLIC=True`) and an outer root app with `openapi_url=None` (owning `internal_routes`, bare `/healthcheck`, bare system endpoints, CORS, and delegating its lifespan to the public sub-app).
-7. Register CORS, HTTP cache, exception handlers, healthchecks, system endpoints, `internal_routes`, `routes`, `mounts`, MCP exact route (`/mcp` on the public sub-app), and RabbitSubscriber/KafkaSubscriber routers.
-8. Call `monitor.instrument(...)` **last** on both apps, mount the public sub-app at `API_PREFIX`, and eagerly compile route contexts via `iter_route_contexts(...)` so route annotations validate at startup rather than lazily on the first request.
+6. Build `public_app` (owning `routes`, `mounts`, docs/OpenAPI, MCP, Rabbit/Kafka routers, `/healthcheck`, and optionally system endpoints when `SETTINGS_PUBLIC=True`), `internal_app` (owning `internal_routes`, bare `/healthcheck`, and bare system endpoints, with `openapi_url=None`), and an outer root `FastAPI` app (`openapi_url=None`, CORS, lifespan delegated to `public_app`) sharing `dependency_overrides`, `state`, and `openapi`.
+7. Register CORS, HTTP cache, exception handlers, healthchecks, system endpoints, `internal_routes`, `routes`, `mounts`, MCP exact route (`/mcp` on `public_app`), and RabbitSubscriber/KafkaSubscriber routers.
+8. Call `monitor.instrument(...)` **last** on `internal_app` and `public_app` (via `logfire.instrument_fastapi`), mount `public_app` at `API_PREFIX` and `internal_app` at `/` on the outer app, and eagerly compile route contexts via `iter_route_contexts(...)` so route annotations validate at startup rather than lazily on the first request.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.
 

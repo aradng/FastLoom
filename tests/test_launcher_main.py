@@ -103,8 +103,6 @@ def test_app_instruments_and_constructs_subscribers_before_get_app(
     manager = Mock()
     service_app = Mock(additional_instruments=[], otel_sampling=None)
     monitoring = MagicMock()
-    monitor = monitoring.return_value.__enter__.return_value
-    monitor.fastapi_telemetry.return_value = None
 
     mocks = {
         "Configs": configs,

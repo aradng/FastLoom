@@ -14,7 +14,7 @@ import logfire
 from jose.exceptions import JWTError
 from jose.jwt import get_unverified_claims
 from opentelemetry import metrics, trace
-from opentelemetry.context import attach, detach, get_value, set_value
+from opentelemetry.context import attach, detach, set_value
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
     OTLPMetricExporter,
 )
@@ -39,7 +39,6 @@ if TYPE_CHECKING:
     with contextlib.suppress(ImportError):
         from fastapi import FastAPI
         from fastapi.security.utils import get_authorization_scheme_param
-        from fastapi.telemetry import TelemetryConfig
         from starlette.types import ASGIApp, Receive, Scope, Send
 
 if not TYPE_CHECKING:
@@ -130,30 +129,21 @@ def _set_user_attributes_to_span(span: Span, token: str):
     span.set_attributes(attrs)
 
 
-def _scope_matcher(
-    patterns: tuple[re.Pattern | str, ...],
-) -> Callable[[MutableMapping[str, Any]], bool]:
-    compiled = tuple(re.compile(p) for p in patterns)
-
-    def _matches(scope: MutableMapping[str, Any]) -> bool:
-        if scope["type"] not in ("http", "websocket"):
-            return False
-        return any(pattern.search(scope["path"]) for pattern in compiled)
-
-    return _matches
-
-
 class SuppressOtelForPathsMiddleware:
     def __init__(
         self, app: ASGIApp, patterns: tuple[re.Pattern | str, ...]
     ) -> None:
         self.app = app
-        self._matches = _scope_matcher(patterns)
+        self.patterns = tuple(re.compile(p) for p in patterns)
 
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
     ) -> None:
-        if not self._matches(scope):
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        if not any(pattern.search(scope["path"]) for pattern in self.patterns):
             await self.app(scope, receive, send)
             return
 
@@ -164,59 +154,37 @@ class SuppressOtelForPathsMiddleware:
             detach(token)
 
 
-class UserSpanAttributesMiddleware:
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
+def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
+    from fastapi.responses import PlainTextResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
 
-    async def __call__(
-        self, scope: Scope, receive: Receive, send: Send
-    ) -> None:
-        if scope["type"] not in ("http", "websocket") or get_value(
-            _SUPPRESS_INSTRUMENTATION_KEY
-        ):
-            await self.app(scope, receive, send)
-            return
-
-        span = trace.get_current_span()
+    def _server_request_hook(span: Span, scope: dict[str, Any]) -> None:
         if (
-            span.is_recording()
+            span
+            and span.is_recording()
             and (auth_header := _get_authorization_header(scope)) is not None
         ):
             scheme, param = get_authorization_scheme_param(auth_header)
             if scheme.lower() == "bearer":
                 _set_user_attributes_to_span(span, param)
-        await self.app(scope, receive, send)
 
-
-def build_fastapi_telemetry(
-    settings: FastAPISettings | None = None, *, enabled: bool = True
-) -> TelemetryConfig:
-    if not enabled:
-        return {
-            "tracing": False,
-            "metrics": False,
-            "logs": False,
-            "auto_configure": False,
-        }
-
-    telemetry: TelemetryConfig = {
-        "auto_configure": False,
-    }
-    if settings is not None and settings.EXCLUDED_ENDPOINTS:
-        telemetry["exclude"] = _scope_matcher(settings.EXCLUDED_ENDPOINTS)
-    return telemetry
-
-
-def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
-    from fastapi.responses import PlainTextResponse
-    from starlette.exceptions import HTTPException as StarletteHTTPException
-
-    app.add_middleware(UserSpanAttributesMiddleware)
+    excluded_urls: list[str] | None = None
     if settings is not None and settings.EXCLUDED_ENDPOINTS:
         app.add_middleware(
             SuppressOtelForPathsMiddleware,
             patterns=settings.EXCLUDED_ENDPOINTS,
         )
+        excluded_urls = [
+            p.pattern if isinstance(p, re.Pattern) else p
+            for p in settings.EXCLUDED_ENDPOINTS
+        ]
+
+    logfire.instrument_fastapi(
+        app,
+        server_request_hook=_server_request_hook,
+        meter_provider=metrics.get_meter_provider(),
+        excluded_urls=excluded_urls,
+    )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request, exc: StarletteHTTPException):
@@ -421,13 +389,6 @@ class InitMonitoring:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb): ...
-
-    def fastapi_telemetry(
-        self, settings: FastAPISettings | None = None
-    ) -> TelemetryConfig:
-        return build_fastapi_telemetry(
-            settings, enabled=bool(self.settings.OTEL_ENABLED)
-        )
 
     def instrument(
         self, app: FastAPI, settings: FastAPISettings | None = None

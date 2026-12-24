@@ -74,20 +74,22 @@ def app():
         instruments=service_app.additional_instruments,
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
-        telemetry = monitor.fastapi_telemetry(fastapi_settings)
         public_app = FastAPI(
             lifespan=combine_lifespans(
                 *(lifespans + [service_app.lifespan_fn])
             ),
             title=fastapi_settings.PROJECT_NAME,
             dependencies=[Depends(get_language)],
-            telemetry=telemetry,
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
             openapi_url=(
                 "/openapi.json" if fastapi_settings.DOCS_ENABLED else None
             ),
+        )
+        internal_app = FastAPI(
+            dependencies=[Depends(get_language)],
+            openapi_url=None,
         )
 
         @asynccontextmanager
@@ -97,12 +99,12 @@ def app():
 
         app = FastAPI(
             lifespan=_outer_lifespan,
-            dependencies=[Depends(get_language)],
-            telemetry=telemetry,
             openapi_url=None,
         )
-        public_app.dependency_overrides = app.dependency_overrides
-        public_app.state = app.state
+        internal_app.dependency_overrides = public_app.dependency_overrides = (
+            app.dependency_overrides
+        )
+        internal_app.state = public_app.state = app.state
         app.openapi = public_app.openapi  # type: ignore[method-assign]
         app.add_middleware(
             CORSMiddleware,
@@ -112,18 +114,18 @@ def app():
             allow_headers=["*"],
         )
         setup_http_cache(public_app, Configs[RedisSettings].general)
-        service_app.load_exception_handlers(app)
+        service_app.load_exception_handlers(internal_app)
         service_app.load_exception_handlers(public_app)
-        service_app.load_healthchecks(app)
+        service_app.load_healthchecks(internal_app)
         service_app.load_healthchecks(public_app)
-        service_app.load_system_endpoints(app)
+        service_app.load_system_endpoints(internal_app)
         if (
             isinstance(Configs[LauncherSettings].general, LauncherSettings)
             and Configs[LauncherSettings].general.SETTINGS_PUBLIC
         ):
             service_app.load_system_endpoints(public_app)
 
-        service_app.load_internal_routes(app)
+        service_app.load_internal_routes(internal_app)
         service_app.load_routes(public_app)
         service_app.load_mounts(public_app)
         if (
@@ -142,14 +144,15 @@ def app():
             public_app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
             public_app.include_router(KafkaSubscriber.router)
-        monitor.instrument(app, fastapi_settings)
+        monitor.instrument(internal_app, fastapi_settings)
         monitor.instrument(public_app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
         app.mount(fastapi_settings.API_PREFIX or "/", public_app)
+        app.mount("/", internal_app)
         for _ in iter_route_contexts(public_app.routes):
             pass
-        for _ in iter_route_contexts(app.routes):
+        for _ in iter_route_contexts(internal_app.routes):
             pass
     return app
 

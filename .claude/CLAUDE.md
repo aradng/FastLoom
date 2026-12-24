@@ -46,7 +46,7 @@ A consuming service has two well-known top-level modules that the launcher impor
 - `settings.py` must expose a `Settings` class (and optionally `TenantSettings`). These are pydantic models that mix in the capability settings the service needs (e.g. `MongoSettings`, `RabbitmqSettings`, `RedisSettings`, `IAMSettings`, `MCPSettings`, `ObservabilitySettings`, `FastAPISettings`, `LauncherSettings`).
 - `app.py` must expose an `app: fastloom.launcher.schemas.App` instance declaring `routes`, `internal_routes`, `models_module` (auto-discovered Beanie documents), `signals_module`, `healthchecks`, `mounts`, `lifespan_fn`, `exception_handlers`, and `additional_instruments`.
 
-`fastloom.launcher.main:app` is the FastAPI factory (`launch` runs it via `uvicorn ... --factory`). Startup order, enforced in `main.py`, is **load-bearing**: Rabbit subscriber initializes before `InitMonitoring` so that aio-pika instrumentation can attach; `FastAPI(telemetry=monitor.fastapi_telemetry(...))` wires native OTel; `monitor.instrument(app, …)` attaches user-span, path-suppression, and HTTP-exception middlewares after all routes/middlewares are loaded; `iter_route_contexts(app.routes)` eagerly compiles included route contexts at startup; MCP and the broker each contribute their own lifespan that's combined via `combine_lifespans()` (LIFO entry/exit, merged dict results).
+`fastloom.launcher.main:app` is the FastAPI factory (`launch` runs it via `uvicorn ... --factory`). Startup order, enforced in `main.py`, is **load-bearing**: Rabbit subscriber initializes before `InitMonitoring` so that aio-pika instrumentation can attach; `monitor.instrument(...)` runs **after** all middlewares/routes are loaded and before mounting `public_app`/`internal_app` on the outer root app; `iter_route_contexts(...)` eagerly compiles included route contexts at startup; MCP and the broker each contribute their own lifespan that's combined via `combine_lifespans()` (LIFO entry/exit, merged dict results).
 
 ### Configs / multi-tenancy (`fastloom/tenant/settings.py`)
 
@@ -76,7 +76,7 @@ When adding new optional integrations, follow the same shape and gate runtime in
 
 ### Observability (`fastloom/monitoring.py`)
 
-`InitMonitoring` is a context manager invoked once during app construction. It configures Logfire, Sentry, and OTel from `ObservabilitySettings`, and `infer_instruments()` automatically enables HTTPX/Redis/Mongo/Pydantic-AI instrumentation based on which capability settings classes the service inherits. Pass `otel_sampling: logfire.SamplingOptions` on `App` to override sampling. `monitor.fastapi_telemetry(fastapi_settings)` supplies FastAPI's native `telemetry=` config (`auto_configure=False` + `EXCLUDED_ENDPOINTS`), and `monitor.instrument(app, …)` is called **last** in the factory to add `UserSpanAttributesMiddleware`, `SuppressOtelForPathsMiddleware`, and the `StarletteHTTPException` span handler.
+`InitMonitoring` is a context manager invoked once during app construction. It configures Logfire, Sentry, and OTel from `ObservabilitySettings`, and `infer_instruments()` automatically enables HTTPX/Redis/Mongo/Pydantic-AI instrumentation based on which capability settings classes the service inherits. Pass `otel_sampling: logfire.SamplingOptions` on `App` to override sampling. `monitor.instrument(app, …)` calls `logfire.instrument_fastapi` **last** in the factory (after middlewares/routes are loaded) and attaches `SuppressOtelForPathsMiddleware` + the `StarletteHTTPException` span handler.
 
 ### Database (`fastloom/db/`)
 
