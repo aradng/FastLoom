@@ -144,7 +144,7 @@ class RabbitSubscriber(SelfSustaining):
                 or cls._topology_connection.is_closed
             ):
                 cls._topology_connection = await aio_pika.connect_robust(
-                    cls._settings.RABBIT_URI, loop=asyncio.get_event_loop()
+                    cls._settings.RABBIT_URI
                 )
                 cls._topology_channel = None
                 logging.warning("new topology connection established")

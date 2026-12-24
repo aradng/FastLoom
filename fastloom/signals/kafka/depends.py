@@ -25,10 +25,6 @@ if TYPE_CHECKING:
     from faststream.confluent.fastapi import KafkaRouter
     from faststream.confluent.message import KafkaMessage
     from faststream.confluent.parser import AsyncConfluentParser
-    from faststream.confluent.publisher.producer import (
-        AsyncConfluentFastProducerImpl,
-    )
-    from faststream.confluent.response import KafkaPublishCommand
     from faststream.middlewares import AckPolicy
 
 logger = logging.getLogger(__name__)
@@ -84,11 +80,7 @@ def get_kafka_router(
     from faststream.confluent.fastapi import KafkaRouter
     from faststream.confluent.opentelemetry import KafkaTelemetryMiddleware
     from faststream.confluent.parser import AsyncConfluentParser
-    from faststream.confluent.publisher.producer import (
-        AsyncConfluentFastProducerImpl,
-    )
 
-    _patch_real_tombstones(AsyncConfluentFastProducerImpl)
     _patch_tombstone_consumption(AsyncConfluentParser)
 
     return KafkaRouter(
@@ -105,57 +97,15 @@ def get_kafka_router(
     )
 
 
-def _patch_real_tombstones(
-    producer_cls: type[AsyncConfluentFastProducerImpl],
-) -> None:
-    # NOTE: publish(None, ...) isn't a real Kafka tombstone - the codec
-    # turns None into b"", and compaction only reclaims a key on a literal
-    # null value (ag2ai/faststream#1967). The real fix (ag2ai/faststream#2932)
-    # is merged upstream but PyPI rejects packages with direct git/URL
-    # dependencies, so we can't just point at git main - keep this shim until
-    # faststream cuts an actual PyPI release containing it. Wraps .publish()
-    # in place, at the same deferred point get_kafka_router() imports from -
-    # see docs/signals.md#ordering.
-    if getattr(producer_cls, "_fastloom_real_tombstones", False):
-        return
-
-    original_publish = producer_cls.publish
-
-    async def publish(
-        self: AsyncConfluentFastProducerImpl, cmd: KafkaPublishCommand
-    ):
-        if cmd.body is not None:
-            return await original_publish(self, cmd)
-
-        headers_to_send = {"content-type": "", **cmd.headers_to_publish()}
-        return await self._producer.producer.send(  # noqa: SLF001
-            topic=cmd.destination,
-            value=None,
-            key=cmd.key,
-            partition=cmd.partition,
-            timestamp_ms=cmd.timestamp_ms,
-            headers=[
-                (i, (j or "").encode()) for i, j in headers_to_send.items()
-            ],
-            no_confirm=cmd.no_confirm,
-        )
-
-    producer_cls.publish = publish
-    producer_cls._fastloom_real_tombstones = True
-
-
 def _patch_tombstone_consumption(
     parser_cls: type[AsyncConfluentParser],
 ) -> None:
-    # NOTE: consumer-side half of the same gap - a real tombstone decodes to
-    # b"" (parse_message()'s own `or b""`), so a typed Optional[Model] body
-    # param still crash-loops: FastAPI's body-solving flattens the model's
-    # own required fields rather than ever seeing "no body at all"
-    # (ag2ai/faststream#2933, open, no PyPI release either way). Tags the
-    # body with a dedicated sentinel at parse time; by default decode_message
-    # collapses it to None, matching #2933's own Optional[Model] = None
-    # behavior exactly. A handler typed Model | Tombstone opts out of that
-    # collapse instead - see _patch_fastapi_body_wrapping.
+    # NOTE: a real Kafka tombstone decodes to b"" in FastStream 0.7.9
+    # (parse_message()'s own `or b""`), so a typed Optional[Model] body param
+    # crash-loops. The upstream fixes (ag2ai/faststream#3384-#3390) are merged
+    # on main but not yet in a PyPI release. Tags the body with a sentinel at
+    # parse time; decode_message collapses it to None unless the handler opts
+    # into Model | Tombstone - see _patch_fastapi_body_wrapping.
     if getattr(parser_cls, "_fastloom_tombstone_consumption", False):
         return
 

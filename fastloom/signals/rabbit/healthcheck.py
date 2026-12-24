@@ -13,9 +13,11 @@ class RabbitConnectionError(Exception): ...
 
 async def check_rabbit_connection(router: RabbitRouter) -> None:
     try:
-        await router.broker.ping(timeout=5)
+        ok = await router.broker.ping(timeout=5)
     except Exception as er:
         raise RabbitConnectionError(f"RabbitMQ connection error: {er}") from er
+    if not ok:
+        raise RabbitConnectionError("RabbitMQ broker did not respond to ping")
 
 
 def get_healthcheck(
