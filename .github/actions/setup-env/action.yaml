@@ -3,14 +3,14 @@ description: "Sets up Python and uv, installs deps"
 inputs:
   python-version:
     description: "Python version to use"
-    default: "3.13"
+    default: "3.14"
 runs:
   using: "composite"
   steps:
     - name: Set up uv
       uses: astral-sh/setup-uv@v7
       with:
-        version: "0.12.19"
+        version: "0.13.1"
         python-version: ${{ inputs.python-version }}
         enable-cache: true
 

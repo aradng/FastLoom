@@ -24,7 +24,7 @@ Use the user's answers to produce these files. Write to `cwd` unless the user sp
 ```toml
 [project]
 name = "<service-name>"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.12,<3.15"
 dependencies = [
     "fastloom[fastapi,<other-selected-extras>]>=0.4,<0.5",
 ]

@@ -3,7 +3,7 @@
   description: Generate policy/routes.rego with a rule for every route.
   entry: fastloom-policy
   language: python
-  language_version: "3.13"
+  language_version: "3.14"
   files: ^(.*\.py|pyproject\.toml|(.*/)?routes\.rego)$
   # NOTE: keep these ranges equal to the policy extra in pyproject.toml
   additional_dependencies: ["starlette>=0.40.0,<2.0.0", "click>=8.1.0,<9.0.0"]
