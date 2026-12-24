@@ -80,6 +80,7 @@ class App(BaseModel):
     healthchecks: list[Healthcheck] = Field(default_factory=list)
     additional_instruments: list[Callable] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
+    internal_routes: list[Route] = Field(default_factory=list)
     mounts: list[tuple[str, ASGIApp] | tuple[str, ASGIApp, str]] = Field(
         default_factory=list
     )
@@ -93,13 +94,23 @@ class App(BaseModel):
     otel_sampling: logfire.SamplingOptions | None = None
     cache_healthcheck: bool = False
 
-    def load_routes(self, app: FastAPI):
-        for router, prefix, name in self.routes:
-            app.include_router(router, prefix=prefix, tags=[name])
+    def load_routes(self, app: FastAPI, prefix: str = ""):
+        for router, route_prefix, name in self.routes:
+            app.include_router(
+                router, prefix=prefix + route_prefix, tags=[name]
+            )
+        for router, route_prefix, name in self.internal_routes:
+            app.include_router(router, prefix=route_prefix, tags=[name])
 
-    def load_mounts(self, app: FastAPI):
+    def load_mounts(self, app: FastAPI, prefix: str = ""):
         for mount in self.mounts:
-            app.mount(*mount)
+            path = mount[0]
+            if prefix and not f"{path.rstrip('/')}/".startswith(f"{prefix}/"):
+                path = prefix + path
+            if len(mount) == 3:
+                app.mount(path, mount[1], mount[2])
+            else:
+                app.mount(path, mount[1])
 
     async def load(self):
         await self.load_db()
@@ -115,7 +126,7 @@ class App(BaseModel):
             mongo_uri=Configs[MongoSettings].general.MONGO_URI,
         )
 
-    def load_healthchecks(self, app: FastAPI):
+    def load_healthchecks(self, app: FastAPI, prefix: str = ""):
         handlers: list[Healthcheck] = self.healthchecks
         if self.cache_healthcheck:
             handlers.append(
@@ -134,10 +145,10 @@ class App(BaseModel):
         ):
             handlers.append(kafka_signal_hc(KafkaSubscriber.router))
 
-        init_healthcheck(app=app, healthcheck_handlers=handlers)
+        init_healthcheck(app=app, healthcheck_handlers=handlers, prefix=prefix)
 
-    def load_system_endpoints(self, app: FastAPI):
-        init_settings_endpoints(app=app, configs=Configs)
+    def load_system_endpoints(self, app: FastAPI, prefix: str = ""):
+        init_settings_endpoints(app=app, configs=Configs, prefix=prefix)
 
     def load_exception_handlers(self, app: FastAPI):
         for exc_class_or_status_code, handler in (

@@ -110,7 +110,7 @@ app = App(
 )
 ```
 
-Route triples are `(router, prefix, openapi_tag)`, registered bare. The FastAPI instance's `root_path` (`FastAPISettings.API_PREFIX`, which defaults to `/api/<PROJECT_NAME>`) makes each route reachable both directly and through the prefixed path a gateway forwards — see [launcher.md](launcher.md).
+Route triples are `(router, prefix, openapi_tag)`, mounted under `FastAPISettings.API_PREFIX` (`/api/<PROJECT_NAME>`). Use `App(internal_routes=...)` for bare in-cluster-only routes — see [launcher.md](launcher.md).
 
 ## 5. Run it
 

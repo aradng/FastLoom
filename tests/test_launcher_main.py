@@ -5,7 +5,8 @@ from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
 import fastloom.launcher.main as launcher_main
-from fastloom.launcher.main import RootPathMiddleware
+from fastloom.healthcheck.handler import init_healthcheck
+from fastloom.launcher.schemas import App
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.settings.base import FastAPISettings
@@ -84,17 +85,30 @@ def test_main_binds_to_the_host_from_the_environment(
     assert run.call_args.kwargs["host"] == host
 
 
-def test_root_path_middleware_serves_bare_and_prefixed_paths():
-    app = FastAPI()
+def test_routes_mount_under_prefix_and_internal_routes_stay_bare():
+    public = APIRouter()
+    internal = APIRouter()
 
-    @app.get("/ping")
+    @public.get("/ping")
     async def ping() -> dict[str, str]:
         return {"ok": "yes"}
 
-    app.add_middleware(RootPathMiddleware, root_path="/api/demo")
+    @internal.get("/secret")
+    async def secret() -> dict[str, str]:
+        return {"internal": "yes"}
+
+    app = FastAPI()
+    service = App(
+        routes=[(public, "", "Public")],
+        internal_routes=[(internal, "", "Internal")],
+    )
+    service.load_routes(app, prefix="/api/demo")
+    init_healthcheck(app, [], prefix="/api/demo")
+
     client = TestClient(app)
-    assert client.get("/ping").status_code == 200
     assert client.get("/api/demo/ping").status_code == 200
-    assert client.get("/openapi.json").json()["servers"] == [
-        {"url": "/api/demo"}
-    ]
+    assert client.get("/ping").status_code == 404
+    assert client.get("/secret").status_code == 200
+    assert client.get("/api/demo/secret").status_code == 404
+    assert client.get("/healthcheck").status_code == 200
+    assert client.get("/api/demo/healthcheck").status_code == 200

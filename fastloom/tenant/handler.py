@@ -1,7 +1,7 @@
 from gettext import gettext as _
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
@@ -11,7 +11,6 @@ from fastloom.constants import (
     TENANT_SETTINGS_PATH,
 )
 from fastloom.i18n.base import DoesNotExist
-from fastloom.launcher.depends import reject_external
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import reload_app
 from fastloom.tenant.depends import TenantNotFound
@@ -21,13 +20,9 @@ from fastloom.tenant.settings import ConfigAlias as Configs
 def init_settings_endpoints(
     app: FastAPI,
     configs: type[Configs[Any]],
+    prefix: str = "",
 ) -> None:
-    dependencies = (
-        []
-        if Configs[LauncherSettings].general.SETTINGS_PUBLIC  # type: ignore[misc]
-        else [Depends(reject_external)]
-    )
-    router = APIRouter(dependencies=dependencies)
+    router = APIRouter()
 
     @router.get(TENANT_SCHEMA_PATH)
     async def get_tenant_schema() -> dict[str, Any]:
@@ -72,3 +67,7 @@ def init_settings_endpoints(
         return JSONResponse(content={"status": "ok"})
 
     app.include_router(router, tags=["System"])
+    if (
+        prefix and Configs[LauncherSettings].general.SETTINGS_PUBLIC  # type: ignore[misc]
+    ):
+        app.include_router(router, prefix=prefix, tags=["System"])

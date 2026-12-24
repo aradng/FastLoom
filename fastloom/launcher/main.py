@@ -8,7 +8,6 @@ import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
 from starlette.middleware.cors import CORSMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fastloom.auth.depends import close_iam_client
 from fastloom.cache.http import setup_http_cache
@@ -42,21 +41,6 @@ from fastloom.tenant.settings import ConfigAlias as Configs
 logger: Logger = logging.getLogger(__name__)
 
 
-class RootPathMiddleware:
-    def __init__(self, app: ASGIApp, root_path: str) -> None:
-        self.app = app
-        self.root_path = root_path
-
-    async def __call__(
-        self, scope: Scope, receive: Receive, send: Send
-    ) -> None:
-        if scope["type"] in ("http", "websocket") and not scope.get(
-            "root_path"
-        ):
-            scope["root_path"] = self.root_path
-        await self.app(scope, receive, send)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     service_app = get_app()
@@ -85,6 +69,7 @@ def app():
     if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)
     fastapi_settings = Configs[FastAPISettings].general
+    api_prefix = fastapi_settings.API_PREFIX
 
     with InitMonitoring(
         Configs[ObservabilitySettings].general,
@@ -102,7 +87,14 @@ def app():
                 "additionalQueryStringParams": {"browser": "false"},
             },
             **(
-                {}
+                {
+                    "docs_url": f"{api_prefix}/docs",
+                    "redoc_url": f"{api_prefix}/redoc",
+                    "openapi_url": f"{api_prefix}/openapi.json",
+                    "swagger_ui_oauth2_redirect_url": (
+                        f"{api_prefix}/docs/oauth2-redirect"
+                    ),
+                }
                 if fastapi_settings.DOCS_ENABLED
                 else {
                     "docs_url": None,
@@ -120,23 +112,20 @@ def app():
         )
         setup_http_cache(app, Configs[RedisSettings].general)
         service_app.load_exception_handlers(app)
-        service_app.load_healthchecks(app)
-        service_app.load_system_endpoints(app)
+        service_app.load_healthchecks(app, prefix=api_prefix)
+        service_app.load_system_endpoints(app, prefix=api_prefix)
 
-        service_app.load_routes(app)
-        service_app.load_mounts(app)
+        service_app.load_routes(app, prefix=api_prefix)
+        service_app.load_mounts(app, prefix=api_prefix)
         if (
             isinstance(Configs[MCPSettings].general, MCPSettings)
             and Configs[MCPSettings].general.MCP_ENABLED
         ):
-            app.mount("/", get_mcp_asgi())
+            app.mount(api_prefix, get_mcp_asgi())
         if isinstance(Configs[RabbitSubscriptable].general, RabbitmqSettings):
             app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
             app.include_router(KafkaSubscriber.router)
-        app.add_middleware(
-            RootPathMiddleware, root_path=fastapi_settings.API_PREFIX
-        )
         monitor.instrument(app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded

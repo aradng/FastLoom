@@ -42,7 +42,7 @@ from fastloom.launcher.schemas import App
 app = App(signals_module=signals, ...)
 ```
 
-`init_signals` recursively imports subpackages so FastStream sees every `@RabbitSubscriber.subscriber(...)` decorator. The launcher then includes `RabbitSubscriber.router` in the FastAPI app so AsyncAPI docs render at bare `/rabbitapi` — reachable both directly and through the `API_PREFIX`-prefixed path via `root_path` (see [launcher.md](launcher.md)).
+`init_signals` recursively imports subpackages so FastStream sees every `@RabbitSubscriber.subscriber(...)` decorator. The launcher then includes `RabbitSubscriber.router` in the FastAPI app so AsyncAPI docs render at `<API_PREFIX>/rabbitapi` (see [launcher.md](launcher.md)).
 
 The launcher's `fastloom.launcher.utils.setup_brokers()` calls `instrument_brokers(TC.general)` then constructs `RabbitSubscriber(TC.general)` — both **before** `get_app()`/`InitMonitoring` — so aio-pika OTel instrumentation attaches to the broker before anything else runs (`TC.general` satisfies the `RabbitSubscriptable` protocol because your `Settings` inherits both `MonitoringSettings` and `RabbitmqSettings`). `KafkaSubscriber` constructs at the same point, right after, but takes no part in `instrument_brokers` — its tracing is a broker middleware, see [Telemetry](#telemetry) below.
 
@@ -170,7 +170,7 @@ Things to know before relying on it:
 
 `KafkaSubscriber` can't subclass `KafkaRouter` directly to drop the `.router.` indirection — `SelfSustainingMeta` only proxies attribute names that are *missing* from the class (via `__getattr__`); inheriting from `KafkaRouter` would make its methods present via normal MRO lookup, so `KafkaSubscriber.subscriber` would resolve to the raw unbound function instead of routing through the singleton, breaking at call time. A classmethod-forwarding wrapper (`KafkaSubscriber.subscriber(...)` delegating to `cls.router.subscriber(...)`) was tried and works, but degrades the call site's type information to `Any` for no real benefit over `KafkaSubscriber.router.subscriber(...)`, so it was dropped.
 
-The launcher includes `KafkaSubscriber.router` in the FastAPI app so AsyncAPI docs render at bare `/kafkaapi` — reachable both directly and through the `API_PREFIX`-prefixed path via `root_path`.
+The launcher includes `KafkaSubscriber.router` in the FastAPI app so AsyncAPI docs render at `<API_PREFIX>/kafkaapi`.
 
 ### Rabbit and Kafka AsyncAPI docs live at different paths
 
