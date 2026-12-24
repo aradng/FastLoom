@@ -10,8 +10,10 @@ async def check_redis_connection(redis_url: str) -> None:
     from redis.asyncio import Redis
 
     try:
-        client: Redis = Redis.from_url(redis_url)
-        await client.ping()
+        async with Redis.from_url(
+            redis_url, socket_timeout=2.0, socket_connect_timeout=2.0
+        ) as client:
+            await client.ping()
     except Exception as er:
         raise RedisConnectionError(f"Redis connection error: {er}") from er
 
