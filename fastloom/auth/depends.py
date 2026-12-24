@@ -1,11 +1,11 @@
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any
 
-import httpx
+import httpx2
+import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2, OpenIdConnect
 from fastapi.security.utils import get_authorization_scheme_param
-from jose.jwt import get_unverified_claims
 from starlette.requests import HTTPConnection
 
 from fastloom.auth import Claims
@@ -35,8 +35,8 @@ class OptionalJWTAuth:
     async def _introspect(
         self, token: Annotated[str, Depends(_security_scheme)]
     ):
-        async with httpx.AsyncClient() as client:
-            response: httpx.Response = await client.post(
+        async with httpx2.AsyncClient() as client:
+            response: httpx2.Response = await client.post(
                 f"{self.settings.IAM_SIDECAR_URL}/introspect",
                 json=dict(token=token),
             )
@@ -56,8 +56,8 @@ class OptionalJWTAuth:
         connection: HTTPConnection,
         token: Annotated[str, Depends(_security_scheme)],
     ) -> None:
-        async with httpx.AsyncClient() as client:
-            response: httpx.Response = await client.post(
+        async with httpx2.AsyncClient() as client:
+            response: httpx2.Response = await client.post(
                 url=f"{self.settings.IAM_SIDECAR_URL}/acl",
                 json={
                     "token": token,
@@ -77,7 +77,9 @@ class OptionalJWTAuth:
 
     @classmethod
     def _parse_token(cls, token: str) -> UserClaims:
-        return UserClaims.model_validate(get_unverified_claims(token))
+        return UserClaims.model_validate(
+            jwt.decode(token, options={"verify_signature": False})
+        )
 
     async def _validate_token(
         self, token: str, connection: HTTPConnection

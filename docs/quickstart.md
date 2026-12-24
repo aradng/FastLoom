@@ -16,7 +16,7 @@ Add fastloom with only the extras you actually need:
 uv add "fastloom[fastapi,mongo,rabbit,redis,mcp]"
 ```
 
-Available extras: `fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test` (`httpx` is included as a core dependency).
+Available extras: `fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test` (`httpx2` is included as a core dependency).
 
 ## 2. `settings.py`
 

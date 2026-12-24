@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 import logfire
 import pytest
 from fastapi import FastAPI, HTTPException, WebSocket
@@ -88,17 +88,15 @@ def test_instrument_brokers_noop_when_otel_disabled(monkeypatch):
 
 
 def _mcp_event(status: int | None, *, logger: str = "fastmcp.server.server"):
-    import httpx
-
     if status is None:
         exc: BaseException = RuntimeError("fastmcp fell over")
     else:
-        request = httpx.Request("GET", "http://localhost/thing")
-        response = httpx.Response(status, request=request)
+        request = httpx2.Request("GET", "http://localhost/thing")
+        response = httpx2.Response(status, request=request)
         try:
             try:
                 response.raise_for_status()
-            except httpx.HTTPStatusError as e:
+            except httpx2.HTTPStatusError as e:
                 raise ValueError(f"HTTP error {status}") from e
         except ValueError as e:
             exc = e
@@ -141,21 +139,19 @@ def test_drop_mcp_client_errors_keeps_events_without_exceptions():
 
 
 def test_drop_mcp_client_errors_ignores_a_merely_contextual_client_error():
-    import httpx
-
-    request = httpx.Request("GET", "http://localhost/thing")
-    response = httpx.Response(404, request=request)
+    request = httpx2.Request("GET", "http://localhost/thing")
+    response = httpx2.Response(404, request=request)
     try:
         try:
             response.raise_for_status()
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             # deliberately unchained: __cause__ stays None, __context__ is set
             raise RuntimeError("a real bug while handling it")  # noqa: B904
     except RuntimeError as e:
         exc = e
 
     assert exc.__cause__ is None
-    assert isinstance(exc.__context__, httpx.HTTPStatusError)
+    assert isinstance(exc.__context__, httpx2.HTTPStatusError)
 
     event = {"logger": "fastmcp.server.server"}
     hint = {"exc_info": (type(exc), exc, exc.__traceback__)}
@@ -306,8 +302,8 @@ async def test_excluded_path_detaches_suppression_on_error() -> None:
 
     instrument_fastapi(app, settings)
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app, raise_app_exceptions=True),
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app, raise_app_exceptions=True),
         base_url="http://testserver",
     ) as client:
         with pytest.raises(RuntimeError, match="boom"):

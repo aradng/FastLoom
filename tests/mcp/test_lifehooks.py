@@ -90,6 +90,7 @@ def test_get_mcp_falls_back_to_memory_store_without_redis():
 
     try:
         mcp = get_mcp()
+        _ = mcp._state_store
         assert isinstance(mcp._state_storage, MemoryStore)
     finally:
         get_mcp.cache_clear()

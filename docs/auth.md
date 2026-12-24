@@ -33,7 +33,7 @@ flowchart LR
   - `POST /introspect` — forwards the token to the IAM for JWT inspection (validity, revocation, claims). Called when `INTROSPECT=True`.
   - `POST /acl` — performs the policy check (may this token call this path with this method?). Called when `ACL=True`.
 - Fastloom services hit the sidecar via `IAM_SIDECAR_URL`. No direct calls from services to Casdoor / Keycloak — the sidecar is the only boundary, so policy and IAM-backend changes don't need fan-out across every service.
-- Signing keys are **not** shared with services. Fastloom uses `jose.jwt.get_unverified_claims` to parse the token; trust comes from the introspection round-trip, not from a local signature check. Don't enable `INTROSPECT=False` in production unless the network path between client and service is already trusted (e.g. internal mesh with mTLS).
+- Signing keys are **not** shared with services. Fastloom uses `jwt.decode(..., options={"verify_signature": False})` to parse the token; trust comes from the introspection round-trip, not from a local signature check. Don't enable `INTROSPECT=False` in production unless the network path between client and service is already trusted (e.g. internal mesh with mTLS).
 
 ## `IAMSettings`
 
@@ -157,7 +157,7 @@ When `INTROSPECT=True` or `ACL=True`, the configured sidecar receives:
 - `POST {IAM_SIDECAR_URL}/introspect`, body `{"token": "..."}` → `{"active": true|false}`.
 - `POST {IAM_SIDECAR_URL}/acl`, body `{"token": "...", "endpoint": "/api/...", "method": "GET"}` → JSON truthy/falsy.
 
-Both calls use `httpx.AsyncClient` with default timeouts. Non-200 responses become `HTTPException(403)`. Failures inside the sidecar (e.g. policy engine down, IAM unreachable) propagate to the caller as 403 — fail-closed.
+Both calls use `httpx2.AsyncClient` with default timeouts. Non-200 responses become `HTTPException(403)`. Failures inside the sidecar (e.g. policy engine down, IAM unreachable) propagate to the caller as 403 — fail-closed.
 
 For local development you can run the full stack (Casdoor or Keycloak + sidecar) with the compose file shipped by the IAM project. If you set `INTROSPECT=False` and `ACL=False`, fastloom skips the sidecar entirely and parses the JWT's claims **without verifying the signature** — only acceptable when the network path to the service is otherwise trusted.
 

@@ -54,7 +54,7 @@ Tool definitions must be importable before the FastAPI factory runs (typically f
 
 ## Auto-expose OpenAPI as MCP tools
 
-Setting `MCP_OPENAPI=True` triggers `mcp_register_app(app)` during the MCP lifespan startup. It adds an `OpenAPIProvider` so every FastAPI endpoint becomes an MCP tool — the provider speaks back to the FastAPI app through an in-process ASGI transport (`httpx.ASGITransport`).
+Setting `MCP_OPENAPI=True` triggers `mcp_register_app(app)` during the MCP lifespan startup. It adds an `OpenAPIProvider` so every FastAPI endpoint becomes an MCP tool — the provider speaks back to the FastAPI app through an in-process ASGI transport (`httpx2.ASGITransport`).
 
 `ForwardBearerAuth` copies the `Authorization` header from the inbound MCP request onto the outbound ASGI request, so auth dependencies on your routes still resolve correctly.
 

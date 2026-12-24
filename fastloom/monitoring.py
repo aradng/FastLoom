@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -10,10 +9,9 @@ from enum import Enum, member
 from os import getenv
 from typing import TYPE_CHECKING, Any
 
+import jwt
 import logfire
-from jose.exceptions import JWTError
-from jose.jwt import get_unverified_claims
-from opentelemetry import metrics, trace
+from opentelemetry import trace
 from opentelemetry.context import attach, detach, set_value
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
     OTLPMetricExporter,
@@ -23,6 +21,7 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.trace import Span
 from pydantic import AnyHttpUrl, BaseModel
 from sentry_sdk import init as sentry_init
+from sentry_sdk.integrations.logging import LoggingIntegration
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
@@ -36,17 +35,8 @@ from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.tenant.protocols import TenantMonitoringSchema
 
 if TYPE_CHECKING:
-    with contextlib.suppress(ImportError):
-        from fastapi import FastAPI
-        from fastapi.security.utils import get_authorization_scheme_param
-        from starlette.types import ASGIApp, Receive, Scope, Send
-
-if not TYPE_CHECKING:
-    try:
-        from fastapi import FastAPI
-        from fastapi.security.utils import get_authorization_scheme_param
-    except ImportError:
-        from typing import Any as FastAPI
+    from fastapi import FastAPI
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def drop_mcp_client_errors(
@@ -58,7 +48,7 @@ def drop_mcp_client_errors(
     if exc_info is None:
         return event
 
-    from httpx import HTTPStatusError
+    from httpx2 import HTTPStatusError
 
     logged: BaseException = exc_info[1]
     for exc in (logged, logged.__cause__):
@@ -69,7 +59,13 @@ def drop_mcp_client_errors(
 
 
 def init_sentry(dsn: AnyHttpUrl | str | None, environment: str):
-    integrations = []
+    integrations: list[Any] = [
+        LoggingIntegration(
+            level=None,
+            event_level=logging.ERROR,
+            breadcrumb_level=logging.INFO,
+        )
+    ]
     before_send = None
     if PYDANTIC_AI_INSTALLED:
         from sentry_sdk.integrations.pydantic_ai import PydanticAIIntegration
@@ -88,15 +84,10 @@ def init_sentry(dsn: AnyHttpUrl | str | None, environment: str):
 
     sentry_init(
         dsn=dsn,
-        # Set traces_sample_rate to 1.0 to capture 100%
-        # of transactions for performance monitoring.
-        enable_tracing=True,
         traces_sample_rate=1.0,
-        profiles_sample_rate=1.0,
         profile_session_sample_rate=1.0,
         profile_lifecycle="trace",
         environment=environment,
-        send_default_pii=True,
         integrations=integrations,
         before_send=before_send,
     )
@@ -118,13 +109,15 @@ def _get_authorization_header(scopes: MutableMapping[str, Any]) -> str | None:
 
 def _set_user_attributes_to_span(span: Span, token: str):
     try:
-        payload: dict[str, Any] = get_unverified_claims(token)
+        payload: dict[str, Any] = jwt.decode(
+            token, options={"verify_signature": False}
+        )
         attrs = {
             "username": payload["name"],
             "user_id": payload["sub"],
             "tenant": payload["owner"],
         }
-    except (JWTError, KeyError):
+    except (jwt.PyJWTError, KeyError):
         return
     span.set_attributes(attrs)
 
@@ -156,6 +149,7 @@ class SuppressOtelForPathsMiddleware:
 
 def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
     from fastapi.responses import PlainTextResponse
+    from fastapi.security.utils import get_authorization_scheme_param
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
     def _server_request_hook(span: Span, scope: dict[str, Any]) -> None:
@@ -182,7 +176,6 @@ def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
     logfire.instrument_fastapi(
         app,
         server_request_hook=_server_request_hook,
-        meter_provider=metrics.get_meter_provider(),
         excluded_urls=excluded_urls,
     )
 
@@ -226,24 +219,19 @@ def instrument_metrics():
 
 
 def instrument_httpx():
-    logfire.instrument_httpx(tracer_provider=trace.get_tracer_provider())
+    logfire.instrument_httpx()
 
 
 def instrument_requests():
-    logfire.instrument_requests(tracer_provider=trace.get_tracer_provider())
+    logfire.instrument_requests()
 
 
 def instrument_redis():
-    logfire.instrument_redis(
-        capture_statement=True, tracer_provider=trace.get_tracer_provider()
-    )
+    logfire.instrument_redis(capture_statement=True)
 
 
 def instrument_celery():
-    logfire.instrument_celery(
-        tracer_provider=trace.get_tracer_provider(),
-        meter_provider=metrics.get_meter_provider(),
-    )
+    logfire.instrument_celery()
 
 
 def instrument_rabbit():
@@ -258,18 +246,12 @@ def instrument_mongodb():
     from fastloom.db.monitoring import response_hook
 
     logfire.instrument_pymongo(
-        tracer_provider=trace.get_tracer_provider(),
         capture_statement=True,
         response_hook=response_hook,
     )
 
 
 def instrument_openai(client: Any | None = None):
-    from openai import AsyncOpenAI, OpenAI
-
-    if client is not None and not isinstance(client, (OpenAI, AsyncOpenAI)):
-        raise ValueError("client must be an instance of OpenAI or AsyncOpenAI")
-
     logfire.instrument_openai(client)
 
 

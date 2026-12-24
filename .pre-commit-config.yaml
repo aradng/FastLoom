@@ -13,18 +13,18 @@ repos:
       hooks:
           - id: sync-with-uv
     - repo: https://github.com/pre-commit/mirrors-mypy
-      rev: v2.3.0
+      rev: v2.5.0
       hooks:
       -   id: mypy
           additional_dependencies:
-            - mypy-extensions==1.1.0  # sync-with-uv
+            - mypy-extensions==1.2.0  # sync-with-uv
             - "typing-extensions==4.16.0"  # sync-with-uv
-            - "pydantic==2.13.4"  # sync-with-uv
+            - "pydantic==2.14.4"  # sync-with-uv
             - "returns"
-            - "types-pyyaml==6.0.12.20260518"  # sync-with-uv
+            - "types-pyyaml==6.0.12.20261223"  # sync-with-uv
             - "starlette>=0.40.0,<2.0.0"
     - repo: https://github.com/astral-sh/ruff-pre-commit
-      rev: v0.15.21
+      rev: v0.15.22
       hooks:
         - id: ruff
           args: [ --fix ]
