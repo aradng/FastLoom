@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -37,17 +36,8 @@ from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.tenant.protocols import TenantMonitoringSchema
 
 if TYPE_CHECKING:
-    with contextlib.suppress(ImportError):
-        from fastapi import FastAPI
-        from fastapi.security.utils import get_authorization_scheme_param
-        from starlette.types import ASGIApp, Receive, Scope, Send
-
-if not TYPE_CHECKING:
-    try:
-        from fastapi import FastAPI
-        from fastapi.security.utils import get_authorization_scheme_param
-    except ImportError:
-        from typing import Any as FastAPI
+    from fastapi import FastAPI
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def drop_mcp_client_errors(
@@ -158,6 +148,7 @@ class SuppressOtelForPathsMiddleware:
 
 def instrument_fastapi(app: FastAPI, settings: FastAPISettings | None = None):
     from fastapi.responses import PlainTextResponse
+    from fastapi.security.utils import get_authorization_scheme_param
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
     def _server_request_hook(span: Span, scope: dict[str, Any]) -> None:
