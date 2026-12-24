@@ -13,6 +13,7 @@ from fastloom.constants import (
 from fastloom.i18n.base import DoesNotExist
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import reload_app
+from fastloom.settings.base import FastAPISettings
 from fastloom.tenant.depends import TenantNotFound
 from fastloom.tenant.settings import ConfigAlias as Configs
 
@@ -20,7 +21,6 @@ from fastloom.tenant.settings import ConfigAlias as Configs
 def init_settings_endpoints(
     app: FastAPI,
     configs: type[Configs[Any]],
-    prefix: str = "",
 ) -> None:
     router = APIRouter()
 
@@ -67,7 +67,9 @@ def init_settings_endpoints(
         return JSONResponse(content={"status": "ok"})
 
     app.include_router(router, tags=["System"])
-    if (
-        prefix and Configs[LauncherSettings].general.SETTINGS_PUBLIC  # type: ignore[misc]
-    ):
-        app.include_router(router, prefix=prefix, tags=["System"])
+    if Configs[LauncherSettings].general.SETTINGS_PUBLIC:  # type: ignore[misc]
+        app.include_router(
+            router,
+            prefix=Configs[FastAPISettings].general.API_PREFIX,  # type: ignore[misc]
+            tags=["System"],
+        )

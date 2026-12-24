@@ -12,6 +12,7 @@ from fastloom.observability.settings import ObservabilitySettings
 from fastloom.settings.base import FastAPISettings
 from fastloom.signals.kafka.settings import KafkaSettings
 from fastloom.signals.rabbit.settings import RabbitmqSettings
+from fastloom.tenant.settings import Configs
 
 
 class _LauncherTestSettings(
@@ -86,6 +87,10 @@ def test_main_binds_to_the_host_from_the_environment(
 
 
 def test_routes_mount_under_prefix_and_internal_routes_stay_bare():
+    configs = Configs.__new__(Configs)
+    configs.general = FastAPISettings(PROJECT_NAME="demo")
+    Configs.bind(configs)
+
     public = APIRouter()
     internal = APIRouter()
 
@@ -102,8 +107,11 @@ def test_routes_mount_under_prefix_and_internal_routes_stay_bare():
         routes=[(public, "", "Public")],
         internal_routes=[(internal, "", "Internal")],
     )
-    service.load_routes(app, prefix="/api/demo")
-    init_healthcheck(app, [], prefix="/api/demo")
+    try:
+        service.load_routes(app)
+        init_healthcheck(app, [], prefix="/api/demo")
+    finally:
+        Configs.unbind()
 
     client = TestClient(app)
     assert client.get("/api/demo/ping").status_code == 200

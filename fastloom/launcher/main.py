@@ -110,11 +110,11 @@ def app():
         )
         setup_http_cache(app, Configs[RedisSettings].general)
         service_app.load_exception_handlers(app)
-        service_app.load_healthchecks(app, prefix=api_prefix)
-        service_app.load_system_endpoints(app, prefix=api_prefix)
+        service_app.load_healthchecks(app)
+        service_app.load_system_endpoints(app)
 
-        service_app.load_routes(app, prefix=api_prefix)
-        service_app.load_mounts(app, prefix=api_prefix)
+        service_app.load_routes(app)
+        service_app.load_mounts(app)
         if (
             isinstance(Configs[MCPSettings].general, MCPSettings)
             and Configs[MCPSettings].general.MCP_ENABLED

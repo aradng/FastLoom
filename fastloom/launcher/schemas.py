@@ -50,6 +50,7 @@ from fastloom.db.settings import MongoSettings
 from fastloom.healthcheck.handler import init_healthcheck
 from fastloom.i18n.base import CustomI18NException
 from fastloom.i18n.handler import i18n_exception_handler
+from fastloom.settings.base import FastAPISettings
 from fastloom.signals.rabbit.depends import RabbitSubscriber
 from fastloom.signals.rabbit.healthcheck import (
     get_healthcheck as signal_hc,
@@ -94,7 +95,8 @@ class App(BaseModel):
     otel_sampling: logfire.SamplingOptions | None = None
     cache_healthcheck: bool = False
 
-    def load_routes(self, app: FastAPI, prefix: str = ""):
+    def load_routes(self, app: FastAPI):
+        prefix = Configs[FastAPISettings].general.API_PREFIX  # type: ignore[misc]
         for router, route_prefix, name in self.routes:
             app.include_router(
                 router, prefix=prefix + route_prefix, tags=[name]
@@ -102,10 +104,11 @@ class App(BaseModel):
         for router, route_prefix, name in self.internal_routes:
             app.include_router(router, prefix=route_prefix, tags=[name])
 
-    def load_mounts(self, app: FastAPI, prefix: str = ""):
+    def load_mounts(self, app: FastAPI):
+        prefix = Configs[FastAPISettings].general.API_PREFIX  # type: ignore[misc]
         for mount in self.mounts:
             path = mount[0]
-            if prefix and not f"{path.rstrip('/')}/".startswith(f"{prefix}/"):
+            if not f"{path.rstrip('/')}/".startswith(f"{prefix}/"):
                 path = prefix + path
             if len(mount) == 3:
                 app.mount(path, mount[1], mount[2])
@@ -126,7 +129,7 @@ class App(BaseModel):
             mongo_uri=Configs[MongoSettings].general.MONGO_URI,
         )
 
-    def load_healthchecks(self, app: FastAPI, prefix: str = ""):
+    def load_healthchecks(self, app: FastAPI):
         handlers: list[Healthcheck] = self.healthchecks
         if self.cache_healthcheck:
             handlers.append(
@@ -145,10 +148,14 @@ class App(BaseModel):
         ):
             handlers.append(kafka_signal_hc(KafkaSubscriber.router))
 
-        init_healthcheck(app=app, healthcheck_handlers=handlers, prefix=prefix)
+        init_healthcheck(
+            app=app,
+            healthcheck_handlers=handlers,
+            prefix=Configs[FastAPISettings].general.API_PREFIX,  # type: ignore[misc]
+        )
 
-    def load_system_endpoints(self, app: FastAPI, prefix: str = ""):
-        init_settings_endpoints(app=app, configs=Configs, prefix=prefix)
+    def load_system_endpoints(self, app: FastAPI):
+        init_settings_endpoints(app=app, configs=Configs)
 
     def load_exception_handlers(self, app: FastAPI):
         for exc_class_or_status_code, handler in (
