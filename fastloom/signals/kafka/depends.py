@@ -17,7 +17,6 @@ from typing import (
 from fastloom.constants import KAFKA_SCHEMA_URL
 from fastloom.meta import SelfSustaining
 from fastloom.observability.settings import ObservabilitySettings
-from fastloom.settings.base import ProjectSettings
 from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.utils import exponential_backoff
 
@@ -94,11 +93,7 @@ def get_kafka_router(
 
     return KafkaRouter(
         settings.KAFKA_URI,
-        schema_url=(
-            f"{settings.API_PREFIX}{KAFKA_SCHEMA_URL}"
-            if isinstance(settings, ProjectSettings)
-            else KAFKA_SCHEMA_URL
-        ),
+        schema_url=KAFKA_SCHEMA_URL,
         acks=acks,
         enable_idempotence=enable_idempotence,
         allow_auto_create_topics=allow_auto_create_topics,

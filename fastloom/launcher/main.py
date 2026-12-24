@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from logging import Logger
+from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI
@@ -67,31 +68,41 @@ def app():
     if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)
     fastapi_settings = Configs[FastAPISettings].general
-    api_prefix = fastapi_settings.API_PREFIX
-    docs = fastapi_settings.DOCS_ENABLED
 
     with InitMonitoring(
         Configs[ObservabilitySettings].general,
         instruments=service_app.additional_instruments,
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
-        app = FastAPI(
+        telemetry = monitor.fastapi_telemetry(fastapi_settings)
+        public_app = FastAPI(
             lifespan=combine_lifespans(
                 *(lifespans + [service_app.lifespan_fn])
             ),
             title=fastapi_settings.PROJECT_NAME,
             dependencies=[Depends(get_language)],
-            telemetry=monitor.fastapi_telemetry(fastapi_settings),
+            telemetry=telemetry,
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
-            docs_url=f"{api_prefix}/docs" if docs else None,
-            redoc_url=f"{api_prefix}/redoc" if docs else None,
-            openapi_url=f"{api_prefix}/openapi.json" if docs else None,
-            swagger_ui_oauth2_redirect_url=(
-                f"{api_prefix}/docs/oauth2-redirect" if docs else None
+            openapi_url=(
+                "/openapi.json" if fastapi_settings.DOCS_ENABLED else None
             ),
         )
+
+        @asynccontextmanager
+        async def _outer_lifespan(_: FastAPI) -> AsyncGenerator[Any, None]:
+            async with public_app.router.lifespan_context(public_app) as state:
+                yield state
+
+        app = FastAPI(
+            lifespan=_outer_lifespan,
+            dependencies=[Depends(get_language)],
+            telemetry=telemetry,
+            openapi_url=None,
+        )
+        public_app.dependency_overrides = app.dependency_overrides
+        public_app.state = app.state
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
@@ -99,32 +110,44 @@ def app():
             allow_methods=["*"],
             allow_headers=["*"],
         )
-        setup_http_cache(app, Configs[RedisSettings].general)
+        setup_http_cache(public_app, Configs[RedisSettings].general)
         service_app.load_exception_handlers(app)
+        service_app.load_exception_handlers(public_app)
         service_app.load_healthchecks(app)
+        service_app.load_healthchecks(public_app)
         service_app.load_system_endpoints(app)
+        if (
+            isinstance(Configs[LauncherSettings].general, LauncherSettings)
+            and Configs[LauncherSettings].general.SETTINGS_PUBLIC
+        ):
+            service_app.load_system_endpoints(public_app)
 
-        service_app.load_routes(app)
-        service_app.load_mounts(app)
+        service_app.load_internal_routes(app)
+        service_app.load_routes(public_app)
+        service_app.load_mounts(public_app)
         if (
             isinstance(Configs[MCPSettings].general, MCPSettings)
             and Configs[MCPSettings].general.MCP_ENABLED
         ):
-            app.router.routes.append(
+            public_app.router.routes.append(
                 Route(
-                    f"{api_prefix}{MCP_PATH}",
+                    MCP_PATH,
                     endpoint=get_mcp_asgi(),
                     methods=["GET", "POST", "DELETE", "OPTIONS"],
                     include_in_schema=False,
                 )
             )
         if isinstance(Configs[RabbitSubscriptable].general, RabbitmqSettings):
-            app.include_router(RabbitSubscriber.router)
+            public_app.include_router(RabbitSubscriber.router)
         if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
-            app.include_router(KafkaSubscriber.router)
+            public_app.include_router(KafkaSubscriber.router)
         monitor.instrument(app, fastapi_settings)
+        monitor.instrument(public_app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
+        app.mount(fastapi_settings.API_PREFIX or "/", public_app)
+        for _ in iter_route_contexts(public_app.routes):
+            pass
         for _ in iter_route_contexts(app.routes):
             pass
     return app

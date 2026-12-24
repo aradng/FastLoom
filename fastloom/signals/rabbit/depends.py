@@ -8,7 +8,7 @@ from opentelemetry import trace
 
 from fastloom.constants import RABBIT_SCHEMA_URL
 from fastloom.meta import SelfSustaining
-from fastloom.settings.base import MonitoringSettings, ProjectSettings
+from fastloom.settings.base import MonitoringSettings
 from fastloom.signals.rabbit.middlewares import (
     RabbitPayloadTelemetryMiddleware,
 )
@@ -41,11 +41,7 @@ def get_rabbit_router(settings: RabbitmqSettings) -> RabbitRouter:
 
     return RabbitRouter(
         settings.RABBIT_URI,
-        schema_url=(
-            f"{settings.API_PREFIX}{RABBIT_SCHEMA_URL}"
-            if isinstance(settings, ProjectSettings)
-            else RABBIT_SCHEMA_URL
-        ),
+        schema_url=RABBIT_SCHEMA_URL,
         middlewares=(
             RabbitPayloadTelemetryMiddleware(
                 tracer_provider=trace.get_tracer_provider()

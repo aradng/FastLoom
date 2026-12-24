@@ -50,8 +50,6 @@ from fastloom.db.settings import MongoSettings
 from fastloom.healthcheck.handler import init_healthcheck
 from fastloom.i18n.base import CustomI18NException
 from fastloom.i18n.handler import i18n_exception_handler
-from fastloom.launcher.settings import LauncherSettings
-from fastloom.settings.base import FastAPISettings
 from fastloom.signals.rabbit.depends import RabbitSubscriber
 from fastloom.signals.rabbit.healthcheck import (
     get_healthcheck as signal_hc,
@@ -96,39 +94,16 @@ class App(BaseModel):
     otel_sampling: logfire.SamplingOptions | None = None
     cache_healthcheck: bool = False
 
-    @property
-    def api_prefix(self) -> str:
-        return Configs[FastAPISettings].general.API_PREFIX  # type: ignore[misc]
-
     def load_routes(self, app: FastAPI) -> None:
-        prefix = self.api_prefix
-        for router, route_prefix, name in self.routes:
-            if route_prefix != "" and not route_prefix.startswith("/"):
-                raise ValueError("Route prefix must start with '/'")
-            app.include_router(
-                router, prefix=prefix + route_prefix, tags=[name]
-            )
-        for router, route_prefix, name in self.internal_routes:
-            if route_prefix != "" and not route_prefix.startswith("/"):
-                raise ValueError("Route prefix must start with '/'")
-            app.include_router(
-                router,
-                prefix=route_prefix,
-                tags=[name],
-                include_in_schema=False,
-            )
+        for router, prefix, name in self.routes:
+            app.include_router(router, prefix=prefix, tags=[name])
+
+    def load_internal_routes(self, app: FastAPI) -> None:
+        for router, prefix, name in self.internal_routes:
+            app.include_router(router, prefix=prefix, tags=[name])
 
     def load_mounts(self, app: FastAPI) -> None:
-        prefix = self.api_prefix
         for path, asgi_app, *name in self.mounts:
-            if not path.startswith("/"):
-                raise ValueError("Mount path must start with '/'")
-            if (
-                prefix != ""
-                and path != prefix
-                and not path.startswith(f"{prefix}/")
-            ):
-                path = prefix + path
             app.mount(path, asgi_app, *name)
 
     async def load(self):
@@ -146,7 +121,7 @@ class App(BaseModel):
         )
 
     def load_healthchecks(self, app: FastAPI) -> None:
-        handlers: list[Healthcheck] = self.healthchecks
+        handlers: list[Healthcheck] = list(self.healthchecks)
         if self.cache_healthcheck:
             handlers.append(
                 cache_hc(Configs[RedisSettings].general.REDIS_URL)  # type: ignore[misc]
@@ -164,21 +139,10 @@ class App(BaseModel):
         ):
             handlers.append(kafka_signal_hc(KafkaSubscriber.router))
 
-        init_healthcheck(
-            app=app,
-            healthcheck_handlers=handlers,
-            prefix=self.api_prefix,
-        )
+        init_healthcheck(app=app, healthcheck_handlers=handlers)
 
     def load_system_endpoints(self, app: FastAPI) -> None:
-        public_prefix = (
-            self.api_prefix
-            if Configs[LauncherSettings].general.SETTINGS_PUBLIC  # type: ignore[misc]
-            else None
-        )
-        init_settings_endpoints(
-            app=app, configs=Configs, public_prefix=public_prefix
-        )
+        init_settings_endpoints(app=app, configs=Configs)
 
     def load_exception_handlers(self, app: FastAPI):
         for exc_class_or_status_code, handler in (

@@ -10,7 +10,6 @@ from fastloom.constants import HEALTHCHECK_PATH
 def init_healthcheck(
     app: FastAPI,
     healthcheck_handlers: list[Callable[[], Coroutine[Any, Any, None]]],
-    prefix: str = "",
 ) -> None:
     router = APIRouter()
 
@@ -25,10 +24,4 @@ def init_healthcheck(
 
         return JSONResponse(content={"status": "ok"})
 
-    app.include_router(
-        router,
-        tags=["Healthcheck"],
-        include_in_schema=prefix == "",
-    )
-    if prefix != "":
-        app.include_router(router, prefix=prefix, tags=["Healthcheck"])
+    app.include_router(router, tags=["Healthcheck"])

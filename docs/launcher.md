@@ -49,9 +49,9 @@ App(
 )
 ```
 
-- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered under `API_PREFIX` (`include_router(router, prefix=API_PREFIX + prefix, tags=[openapi_tag])`).
-- **`internal_routes`** — same tuple shape as `routes`, registered bare on `/` (never under `API_PREFIX`) with `include_in_schema=False`, for in-cluster-only endpoints that the edge gateway and OpenAPI/MCP must not expose.
-- **`mounts`** — sub-ASGI apps mounted under `API_PREFIX` (unless the path already starts with `API_PREFIX`). Tuple is `(path, app)` or `(path, app, name)`.
+- **`routes`** — each tuple is `(router, prefix, openapi_tag)`, registered on the public FastAPI sub-app mounted at `API_PREFIX`.
+- **`internal_routes`** — same tuple shape as `routes`, registered on the root app bare on `/` (never under `API_PREFIX`, excluded from OpenAPI/MCP), for in-cluster-only endpoints that the edge gateway must not expose.
+- **`mounts`** — sub-ASGI apps mounted on the public sub-app (so reachable under `API_PREFIX`). Tuple is `(path, app)` or `(path, app, name)`.
 - **`models_module`** — a package whose submodules each contain `beanie.Document` / `View` / `UnionDoc` subclasses. The launcher walks it via `pkgutil.iter_modules` and registers everything for Beanie.
 - **`models`** — explicit list; takes precedence over `models_module`.
 - **`signals_module`** — a package whose subpackages each contain RabbitMQ subscribers. The launcher imports them so FastStream registers the handlers.
@@ -73,9 +73,9 @@ App(
 3. If `Settings` inherits `RabbitmqSettings`, construct `RabbitSubscriber(...)` **before** monitoring — so aio-pika instrumentation can attach.
 4. Compose lifespans: the library's `lifespan` (Beanie init + Redis migrator + signal stream registration) + optional `mcp_lifespan` + your `App.lifespan_fn`.
 5. Enter `InitMonitoring(...)` context — configures Logfire, Sentry, OpenTelemetry. Auto-enables instrumentation for Redis/Rabbit/Mongo/Pydantic-AI via `infer_instruments`.
-6. Build the FastAPI instance with native OpenTelemetry config (`monitor.fastapi_telemetry(...)`) and docs/OpenAPI URLs under `API_PREFIX` (`/api/<PROJECT_NAME>/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`).
-7. Register CORS, exception handlers, healthcheck routes (both bare `/healthcheck` and `{API_PREFIX}/healthcheck`, with only the public path in OpenAPI), system endpoints (bare on `/` with `include_in_schema=False`, and under `API_PREFIX` when `SETTINGS_PUBLIC=True`), then `routes` (under `API_PREFIX`), `internal_routes` (bare on `/`, excluded from OpenAPI), `mounts` (under `API_PREFIX`), MCP exact route (at `{API_PREFIX}/mcp`), and RabbitSubscriber/KafkaSubscriber routers (AsyncAPI under `API_PREFIX`).
-8. Call `monitor.instrument(app, …)` **last** — registers user span attribute middleware, path-exclusion suppression middleware, and HTTP exception span tagging after all middlewares and routes are bound, then eagerly compiles included route contexts via `iter_route_contexts(app.routes)` so route annotations validate at startup rather than lazily on the first request.
+6. Build two FastAPI apps sharing `dependency_overrides`, `state`, and native OpenTelemetry config (`monitor.fastapi_telemetry(...)`): a public sub-app mounted at `API_PREFIX` (owning `routes`, `mounts`, docs/OpenAPI, MCP, Rabbit/Kafka routers, `/healthcheck`, and optionally system endpoints when `SETTINGS_PUBLIC=True`) and an outer root app with `openapi_url=None` (owning `internal_routes`, bare `/healthcheck`, bare system endpoints, CORS, and delegating its lifespan to the public sub-app).
+7. Register CORS, HTTP cache, exception handlers, healthchecks, system endpoints, `internal_routes`, `routes`, `mounts`, MCP exact route (`/mcp` on the public sub-app), and RabbitSubscriber/KafkaSubscriber routers.
+8. Call `monitor.instrument(...)` **last** on both apps, mount the public sub-app at `API_PREFIX`, and eagerly compile route contexts via `iter_route_contexts(...)` so route annotations validate at startup rather than lazily on the first request.
 
 Don't reorder these steps. If you need to inject behavior, hook into `App.lifespan_fn` or `App.additional_instruments`.
 
