@@ -1,4 +1,6 @@
-from __future__ import annotations
+# NOTE: fast_depends inspects _exc_handler while faststream.rabbit is deferred
+# for OTel ordering (docs/signals.md#ordering), so PEP 563 is still needed.
+from __future__ import annotations  # noqa: TID251
 
 import asyncio
 import logging
