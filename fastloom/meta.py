@@ -1,16 +1,126 @@
+from __future__ import annotations
+
 import inspect
+import sys
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, ClassVar, Self, cast, get_origin
 
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
+from typing_extensions import deprecated
+
+if sys.version_info >= (3, 14):
+    from annotationlib import Format, get_annotations
 
 
-@dataclass(frozen=True, slots=True)
-class Token[T]:
-    previous: T
+_MISSING = object()
+
+
+def _own_annotations(cls: type) -> dict[str, Any]:
+    if sys.version_info >= (3, 14):
+        return get_annotations(cls, format=Format.STRING)
+    return cls.__dict__.get("__annotations__", {})
+
+
+def _is_classvar(annotation: Any) -> bool:
+    if isinstance(annotation, str):
+        stripped = annotation.strip()
+        return stripped in {
+            "ClassVar",
+            "typing.ClassVar",
+        } or stripped.startswith(("ClassVar[", "typing.ClassVar["))
+    return annotation is ClassVar or get_origin(annotation) is ClassVar
+
+
+class BoundAttr[A]:
+    name: str
+    default: Any
+
+    def __init__(self, default: Any = _MISSING) -> None:
+        self.default = default
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, instance: Any, owner: Any) -> A:
+        if instance is not None and self.name in instance.__dict__:
+            return instance.__dict__[self.name]
+        target = owner._self
+        if target is not None and self.name in target.__dict__:
+            return target.__dict__[self.name]
+        if self.default is not _MISSING:
+            return self.default
+        if target is None:
+            raise AttributeError(f"{owner.__name__} is not bound")
+        raise AttributeError(self.name)
+
+    def __set__(self, instance: Any, value: A) -> None:
+        instance.__dict__[self.name] = value
+
+
+class BoundSelf:
+    def __get__[C: BoundSingleton](
+        self, instance: C | None, owner: type[C]
+    ) -> C:
+        return cast(C, owner._require_bound())
+
+
+class BoundSingleton:
+    _self: ClassVar[Any] = None
+    self: BoundSelf = BoundSelf()
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._self = None
+        for name, annotation in _own_annotations(cls).items():
+            if _is_classvar(annotation):
+                continue
+            existing = cls.__dict__.get(name, _MISSING)
+            if existing is not _MISSING and hasattr(existing, "__get__"):
+                continue
+            descriptor = BoundAttr(existing)
+            descriptor.__set_name__(cls, name)
+            setattr(cls, name, descriptor)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        type(self).bind(self)
+
+    @classmethod
+    def _require_bound(cls) -> Any:
+        if cls._self is None:
+            raise AttributeError(f"{cls.__name__} is not bound")
+        return cls._self
+
+    @classmethod
+    def bind(cls, instance: Self) -> None:
+        cls._self = instance
+
+    @classmethod
+    def unbind(cls) -> None:
+        cls._self = None
+
+    @classmethod
+    @contextmanager
+    def bound(cls, instance: Self) -> Generator[Self]:
+        previous = cls._self
+        cls._self = instance
+        try:
+            yield instance
+        finally:
+            cls._self = previous
+
+    @classmethod
+    @contextmanager
+    def unbound(cls) -> Generator[None]:
+        previous = cls._self
+        cls._self = None
+        try:
+            yield
+        finally:
+            cls._self = previous
 
 
 class SelfSustainingMeta(type):
@@ -35,25 +145,18 @@ class SelfSustainingMeta(type):
         return setattr(instance, name, value)
 
 
+@deprecated("Use BoundSingleton and BoundAttr instead.")
 class SelfSustaining(metaclass=SelfSustainingMeta):
     def __init__(self, *args, **kwargs):
         type(self).bind(self)  # store the singleton
 
     @classmethod
-    def bind(cls, instance: Self) -> Token[Self | None]:
-        token = Token(cls._self)
+    def bind(cls, instance: Self) -> None:
         type.__setattr__(cls, "_self", instance)
-        return token
 
     @classmethod
-    def unbind(cls) -> Token[Self | None]:
-        token = Token(cls._self)
+    def unbind(cls) -> None:
         type.__setattr__(cls, "_self", None)
-        return token
-
-    @classmethod
-    def reset(cls, token: Token[Self | None]) -> None:
-        type.__setattr__(cls, "_self", token.previous)
 
 
 def optional_fieldinfo(

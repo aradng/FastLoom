@@ -50,7 +50,7 @@ A consuming service has two well-known top-level modules that the launcher impor
 
 ### Configs / multi-tenancy (`fastloom/tenant/settings.py`)
 
-`Configs` (alias: `fastloom.tenant.settings.ConfigAlias`) is a generic singleton (built on `SelfSustaining`, a metaclass-driven class-level singleton in `fastloom/meta.py`) that holds the merged settings. Access pattern is always **`Configs[SomeCapabilitySettings].general.FIELD`** — `Configs[X]` returns the singleton's view filtered to fields defined on capability class `X`. Tenant-specific overrides are loaded from `tenants.yaml` and/or Mongo (`BaseTenantSettingsDocument`) and/or a Redis-backed cache (`BaseTenantSettingCache`); resolution order is cache → document → in-memory YAML map. `Configs.get(tenant)` returns the resolved `TenantSettings`; `Configs.set(tenant, value)` strips defaults before persisting.
+`Configs` (alias: `fastloom.tenant.settings.ConfigAlias`) is a generic singleton (built on metaclass-free `BoundSingleton` in `fastloom/meta.py`) that holds the merged settings. Services expose a lazy handle `TC = Configs.handle(Settings, TenantSettings)`; internal capability code uses **`Configs[SomeCapabilitySettings].general.FIELD`**. Tenant-specific overrides are loaded from `tenants.yaml` and/or Mongo (`BaseTenantSettingsDocument`) and/or a Redis-backed cache (`BaseTenantSettingCache`); resolution order is cache → document → in-memory YAML map. `Configs.get(tenant)` returns the resolved `TenantSettings`; `Configs.set(tenant, value)` strips defaults before persisting.
 
 When extending behavior that touches settings, prefer adding a new capability mixin class (subclass of `BaseModel` / `MonitoringSettings`) and gating logic with `isinstance(Configs[Capability].general, Capability)` rather than feature flags.
 
@@ -72,7 +72,7 @@ When adding new optional integrations, follow the same shape and gate runtime in
 
 ### Signals / messaging (`fastloom/signals/`)
 
-`RabbitSubscriber` is another `SelfSustaining` singleton. It owns the FastStream `RabbitRouter`, an exception middleware, and a retry/backoff topology built on a side channel (`_topology_connection` / `_topology_channel` with `_topology_lock`). Subscribers are discovered from `App.signals_module` at startup, **after** the subscriber singleton is constructed. Models that inherit `BaseDocumentSignal` (Beanie + signal mixin) are auto-streamed via `init_streams()`.
+`RabbitSubscriber` is another `BoundSingleton` singleton. It owns the FastStream `RabbitRouter`, an exception middleware, and a retry/backoff topology built on a side channel (`_topology_connection` / `_topology_channel` with `_topology_lock`). Subscribers are discovered from `App.signals_module` at startup, **after** the subscriber singleton is constructed. Models that inherit `BaseDocumentSignal` (Beanie + signal mixin) are auto-streamed via `init_streams()`.
 
 ### Observability (`fastloom/monitoring.py`)
 
@@ -100,7 +100,7 @@ When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an ex
 - **ty:** Astral's type checker (`uv run ty check`, configured under `[tool.ty]` in `pyproject.toml`), with native Pydantic v2 support and no mypy plugins.
 - **Pydantic v2 only.** Use `model_validate`, `model_dump`, `Field(default_factory=…)`. Many helpers (`create_optional_model`, `optional_fieldinfo`) live in `fastloom/meta.py`.
 - **Settings classes use SCREAMING_SNAKE_CASE field names** (`MONGO_URI`, `RABBIT_URI`, `API_PREFIX`), since they double as env-var names — see `fastloom/settings/utils.py` (`pydantic_env_or_default`, `get_env_or_err`).
-- **Generic singletons:** anything class-level-singleton uses `SelfSustaining` from `fastloom/meta.py`. Access via `Cls.self` or `Cls.<attr>` directly (the metaclass forwards).
+- **Singletons:** process-wide singletons inherit `BoundSingleton` from `fastloom/meta.py` (`__init_subclass__` auto-wraps annotated attributes in `BoundAttr`; mark shared class state with `ClassVar`). Access via `Cls.self` or `Cls.<attr>`, and isolate in tests with `with Cls.unbound():` / `with Cls.bound(instance):`. `SelfSustaining` is `@deprecated`.
 - Datetimes: use `fastloom.date.utcnow` (not naive `datetime.utcnow()`).
 - The `sandbox/` directory holds local experiments and is **not** part of the published package.
 

@@ -4,7 +4,7 @@ Patterns and rules that repeat across the codebase. Follow them when extending t
 
 ## `Configs.general` — universal settings access
 
-`Configs` (aka `fastloom.tenant.settings.ConfigAlias`) is a class-level singleton built on `SelfSustaining`. After the launcher calls `Configs(Settings, TenantSettings)`, anywhere in the codebase you read service-wide settings via `Configs.general`:
+`Configs` (aka `fastloom.tenant.settings.ConfigAlias`) is a class-level singleton built on `BoundSingleton`. After the launcher calls `Configs(Settings, TenantSettings)`, anywhere in the codebase you read service-wide settings via `Configs.general`:
 
 ```python
 from fastloom.tenant.settings import ConfigAlias as Configs
@@ -13,7 +13,7 @@ prefix = Configs.general.API_PREFIX
 url = Configs.general.MONGO_URI
 ```
 
-Most services alias `Configs` as `TC` (tenant configs) in `settings.py` so application code is terser:
+Most services expose `Configs` as `TC` (tenant configs) in `settings.py` using a lazy instance handle (zero side effects at import time; the older `TC: type[Configs[Settings, TenantSettings]] = Configs` class-alias form also remains supported):
 
 ```python
 # settings.py
@@ -25,7 +25,7 @@ class Settings(...): ...
 class TenantSettings(BaseModel): ...
 
 
-TC: type[Configs[Settings, TenantSettings]] = Configs
+TC = Configs.handle(Settings, TenantSettings)
 ```
 
 Then everywhere else:
@@ -38,11 +38,11 @@ TC.auth.get_claims
 TC.from_[TokenHeaderSource]
 ```
 
-`TC` is exactly the same singleton as `Configs` — the alias just narrows the generic parameters so mypy knows the field types up front. Pick one alias per project and stick to it.
+`TC` is a typed handle backed by the `Configs` singleton — its descriptors delegate straight to the active `Configs` instance once the launcher constructs it, while giving `ty` / `mypy` the exact `Settings` and `TenantSettings` types up front. Pick one alias per project and stick to it.
 
 ### Eager vs. deferred `TC.general` reads
 
-The class-alias form above is a bare type annotation — importing `settings.py` doesn't construct anything. So any module-level constant computed from `TC.general.X` (a Kafka topic name, say) must be a function/classmethod called at actual use time, not a plain value computed at import time — `Configs` isn't built yet when `settings.py` is merely imported, and won't be until the launcher (or a test fixture) calls `Configs(Settings, TenantSettings)`. This is the safe default: it works regardless of who imports the module or in what order, including pytest collecting a test file before any fixture runs.
+`Configs.handle(...)` (and the older class-alias form) does not load YAML or connect to brokers at import time. So any module-level constant computed from `TC.general.X` (a Kafka topic name, say) must be a function/classmethod called at actual use time, not a plain value computed at import time — `Configs` isn't built yet when `settings.py` is merely imported, and won't be until the launcher (or a test fixture) calls `Configs(Settings, TenantSettings)`. This is the safe default: it works regardless of who imports the module or in what order, including pytest collecting a test file before any fixture runs.
 
 If you'd rather write plain constants or a `StrEnum` instead of wrapper functions, `settings.py` can bind `TC` eagerly instead:
 
@@ -80,57 +80,38 @@ if isinstance(Configs.general, RedisSettings):
 
 Inside the library itself, you'll see the older `Configs[CapabilitySettings].general` form (using PEP 695 generic subscript). Both compile to the same singleton access — but in user code, plain `Configs.general` (or `TC.general`) is preferred.
 
-## `SelfSustaining` — class-level singletons
+## `BoundSingleton` — process-wide singletons
 
-`fastloom.meta.SelfSustaining` is the metaclass-driven singleton helper used by `Configs`, `RabbitSubscriber`, `KafkaSubscriber`, and `RedisHandler`. It's worth understanding before touching any of them.
+`fastloom.meta.BoundSingleton` is the metaclass-free singleton base used by `Configs`, `RabbitSubscriber`, `KafkaSubscriber`, and `RedisHandler` (`SelfSustaining` remains exported and `@deprecated` only for legacy downstream subclasses).
 
-```python
-class SelfSustainingMeta(type):
-    def __new__(mcls, name, bases, namespace):
-        namespace["self"] = cast(object, None)
-        return super().__new__(mcls, name, bases, namespace)
-
-    def __getattr__(cls, name):
-        if cls.self is None:
-            raise AttributeError(f"{cls.__name__}.self is not initialized")
-        return getattr(cls.self, name)
-
-    def __setattr__(cls, name, value):
-        ...
-        return setattr(cls.self, name, value)
-
-
-class SelfSustaining(metaclass=SelfSustainingMeta):
-    self: Self
-
-    def __init__(self, *args, **kwargs):
-        type(self).self = self    # store the instance on the class
-```
+`BoundSingleton.__init_subclass__` automatically wraps every annotated attribute on a subclass (skipping `ClassVar` and existing descriptors) in a `BoundAttr` descriptor, preserving any class-level default (e.g. `enabled: bool = False`). Explicit `BoundAttr[...]` declarations are only needed on generic `TypeVar` fields accessed directly through a class (`Configs[Capability].general`).
 
 Three things to remember:
 
-1. **`Cls(...)` constructs the singleton once.** The instance is stored at `Cls.self`. A second `Cls(...)` call may re-enter `__init__`, so check `cls.self is None` early (or `super().__init__()` first) if you need idempotency.
-2. **Attribute access on the class forwards to the instance.** `Configs.general` is sugar for `Configs.self.general`. This is what makes the `TC.general` pattern work without ever instantiating a variable.
-3. **`Cls.self = None` resets the singleton.** Tests use this to swap settings between cases — see [test.md](test.md).
+1. **`Cls(...)` constructs and binds the singleton once.** The active instance lives at `Cls._self` and is readable via `Cls.self`. A second `Cls(...)` call re-enters `__init__`, so check `if type(self)._self is not None: return` at the top if you need idempotency.
+2. **Attribute access on the class or an unbound handle forwards to `Cls._self`.** `Configs.general` and `TC.general` both resolve through `BoundAttr.__get__` to the bound instance, raising `AttributeError("<Cls> is not bound")` if accessed before construction (unless the field defines a default).
+3. **Tests isolate bindings with `with Cls.unbound():` and `with Cls.bound(instance):`.** Both restore the previous `_self` on exit (even if setup raises before `yield`). One-shot `Cls.bind(instance)` and `Cls.unbind()` also exist for helpers inside an already-guarded fixture.
 
-Subclassing `SelfSustaining`:
+Subclassing `BoundSingleton`:
 
 ```python
-from fastloom.meta import SelfSustaining
+from fastloom.meta import BoundSingleton
 
 
-class MyHandler(SelfSustaining):
+class MyHandler(BoundSingleton):
+    enabled: bool = False
     redis: Redis
 
     def __init__(self, settings):
-        super().__init__()        # stores `self` on the class
+        super().__init__()        # binds `self` as the active singleton
+        self.enabled = True
         self.redis = ...
 
 MyHandler(settings)
-MyHandler.redis.get("key")        # forwarded to the singleton
+MyHandler.redis.get("key")        # forwarded via BoundAttr
 ```
 
-Do not instantiate a `SelfSustaining` class more than once per process — the second instance silently replaces the first and any classmethod that captured `cls.self` early is now stale.
+Do not instantiate a `BoundSingleton` class more than once per process — the second instance silently replaces the first and any code that captured `cls.self` early is now stale.
 
 ## Optional-dependency import pattern
 

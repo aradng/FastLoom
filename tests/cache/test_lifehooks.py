@@ -6,8 +6,7 @@ from fastloom.cache.settings import RedisSettings
 
 
 def test_redis_handler_exposes_decoded_bytes_and_cache_backend_clients():
-    RedisHandler.unbind()
-    try:
+    with RedisHandler.unbound():
         handler = RedisHandler(RedisSettings())
 
         assert isinstance(handler.redis, Redis)
@@ -15,5 +14,3 @@ def test_redis_handler_exposes_decoded_bytes_and_cache_backend_clients():
         assert handler.redis is not handler.redis_bytes
 
         assert isinstance(handler.cache_backend, CacheBackend)
-    finally:
-        RedisHandler.unbind()

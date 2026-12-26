@@ -36,11 +36,11 @@ def subscriber(monkeypatch):
     settings = RabbitSubscriptable(
         ENVIRONMENT="test", PROJECT_NAME="p", RABBIT_URI="amqp://localhost"
     )
-    sub = RabbitSubscriber(settings, base_delay=1, max_delay=8)
-    monkeypatch.setattr(sub.router.broker, "publish", fake_publish)
-    sub.published = published  # ty: ignore[missing-attribute]
-    yield sub
-    RabbitSubscriber.unbind()
+    with RabbitSubscriber.unbound():
+        sub = RabbitSubscriber(settings, base_delay=1, max_delay=8)
+        monkeypatch.setattr(sub.router.broker, "publish", fake_publish)
+        sub.published = published  # ty: ignore[missing-attribute]
+        yield sub
 
 
 async def _fail(subscriber, routing_key="foo", delivery_count=0):

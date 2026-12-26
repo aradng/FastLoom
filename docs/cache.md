@@ -42,7 +42,7 @@ Every key fastloom writes is `{PROJECT_NAME}:{category}:...` — colon-separated
 ## `RedisHandler`
 
 ```python
-class RedisHandler(SelfSustaining):
+class RedisHandler(BoundSingleton):
     enabled: bool = False
     redis: Redis             # redis.asyncio.Redis, decode_responses=True
     redis_bytes: Redis       # redis.asyncio.Redis, decode_responses=False

@@ -1,7 +1,16 @@
+from __future__ import annotations
+
 from collections.abc import MutableMapping
 from contextlib import suppress
 from types import new_class
-from typing import TYPE_CHECKING, Annotated, Any, Generic, cast
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Generic,
+    cast,
+    overload,
+)
 
 from pydantic import BaseModel, StringConstraints
 from typing_extensions import TypeVar
@@ -31,7 +40,7 @@ else:
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
-from fastloom.meta import SelfSustaining
+from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.tenant.depends import (
     BaseGetFrom,
@@ -56,46 +65,60 @@ TenantMapping = MutableMapping[TenantName, TenantNameSchema]
 TenantMappingWithHosts = MutableMapping[TenantName, TenantHostSchema]
 
 
-class GetSettingsFrom[V](BaseGetFrom):
+class GetSettingsFrom[V: BaseModel](BaseGetFrom):
     async def _item_getter(self, tenant: str) -> V:
-        return await Configs.self.get(tenant)
+        return await Configs[BaseModel, V].self.get(tenant)
 
 
 T = TypeVar("T", bound=BaseModel)
 V = TypeVar("V", bound=BaseModel, default=BaseModel)
 
-if TYPE_CHECKING:
 
-    class _Forwarded[A]:
-        def __get__(self, instance: Any, owner: Any) -> A: ...
-        def __set__(self, instance: Any, value: A) -> None: ...
+class Configs(BoundSingleton, Generic[T, V]):
+    settings: BoundAttr[MutableMapping[str, T]] = BoundAttr()
+    general: BoundAttr[T] = BoundAttr()
+    from_: BoundAttr[TenantDependancySelector[T]] = BoundAttr()
+    settings_from: BoundAttr[GetSettingsFrom[V]] = BoundAttr()
+    auth: JWTAuth
+    optional_auth: OptionalJWTAuth
+    documents_enabled: bool = False
+    cache_enabled: bool = False
+    service_cls: BoundAttr[type[T]] = BoundAttr()
+    tenant_cls: BoundAttr[type[V]] = BoundAttr()
+    tenant_schema: BoundAttr[SettingCacheSchema[V]] = BoundAttr()
 
+    @overload
+    @classmethod
+    def handle[S: BaseModel](
+        cls, service_cls: type[S]
+    ) -> Configs[S, BaseModel]: ...
 
-class Configs(SelfSustaining, Generic[T, V]):
-    if TYPE_CHECKING:
-        settings: _Forwarded[MutableMapping[str, T]]
-        general: _Forwarded[T]
-        from_: _Forwarded[TenantDependancySelector[T]]
-        settings_from: _Forwarded[GetSettingsFrom[V]]
-        auth: _Forwarded[JWTAuth]
-        optional_auth: _Forwarded[OptionalJWTAuth]
-        documents_enabled: _Forwarded[bool]
-        cache_enabled: _Forwarded[bool]
-        service_cls: _Forwarded[type[T]]
-        tenant_cls: _Forwarded[type[V]]
-        tenant_schema: _Forwarded[SettingCacheSchema[V]]
-    else:
-        settings: MutableMapping[str, T]
-        general: T
-        from_: TenantDependancySelector[T]
-        settings_from: GetSettingsFrom[V]
-        auth: JWTAuth
-        optional_auth: OptionalJWTAuth
-        documents_enabled: bool = False
-        cache_enabled: bool
-        service_cls: type[T]
-        tenant_cls: type[V]
-        tenant_schema: SettingCacheSchema[V]
+    @overload
+    @classmethod
+    def handle[S: BaseModel, U: BaseModel](
+        cls, service_cls: type[S], tenant_cls: type[U]
+    ) -> Configs[S, U]: ...
+
+    @classmethod
+    def handle(
+        cls,
+        service_cls: type[BaseModel],
+        tenant_cls: type[BaseModel] = BaseModel,
+    ) -> Configs[Any, Any]:
+        handle = cast(Configs[Any, Any], cls.__new__(cls))
+        handle.service_cls = service_cls
+        handle.tenant_cls = tenant_cls
+        return handle
+
+    def __call__(
+        self,
+        service_cls: type[T] | None = None,
+        tenant_cls: type[V] | None = None,
+    ) -> Configs[T, V]:
+        return Configs(
+            service_cls if service_cls is not None else self.service_cls,
+            tenant_cls if tenant_cls is not None else self.tenant_cls,
+        )
 
     def __init__(
         self,
@@ -105,6 +128,7 @@ class Configs(SelfSustaining, Generic[T, V]):
         if type(self)._self is not None:
             return
         super().__init__()
+        self.documents_enabled = False
         self.cache_enabled = False
         self.tenant_cls = tenant_cls
         self.service_cls = service_cls

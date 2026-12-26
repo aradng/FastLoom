@@ -35,13 +35,14 @@ class _FullLauncherSettings(
 
 @pytest.fixture(autouse=True)
 def _clean_singletons():
-    Configs.unbind()
-    get_mcp.cache_clear()
-    get_mcp_asgi.cache_clear()
-    yield
-    Configs.unbind()
-    get_mcp.cache_clear()
-    get_mcp_asgi.cache_clear()
+    with Configs.unbound():
+        get_mcp.cache_clear()
+        get_mcp_asgi.cache_clear()
+        try:
+            yield
+        finally:
+            get_mcp.cache_clear()
+            get_mcp_asgi.cache_clear()
 
 
 def _bind_settings(settings: BaseModel) -> None:
@@ -64,8 +65,9 @@ def _build_launcher_app(
 ) -> FastAPI:
     def _fake_configs(_settings_cls, _tenant_cls):
         _bind_settings(settings)
-        Configs.self.tenant_schema = MagicMock()
-        Configs.self.tenant_schema.get_schema.return_value = {"type": "object"}
+        tenant_schema = MagicMock()
+        tenant_schema.get_schema.return_value = {"type": "object"}
+        Configs.self.tenant_schema = tenant_schema
 
     monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
     monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())

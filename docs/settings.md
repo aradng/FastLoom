@@ -47,7 +47,7 @@ class TenantSettings(BaseModel):
     # ... business-domain fields the tenant should control ...
 
 
-TC: type[Configs[Settings, TenantSettings]] = Configs
+TC = Configs.handle(Settings, TenantSettings)
 ```
 
 `BaseGeneralSettings` already pulls in:
@@ -89,7 +89,7 @@ async def info():
 | `TC.auth` / `TC.optional_auth` | `JWTAuth` / `OptionalJWTAuth` | Auth dependencies — see [auth.md](auth.md). |
 | `TC.tenant_schema` | `SettingCacheSchema` | The dynamically-built document / cache models for `TenantSettings`. |
 
-These are attributes on the singleton; class-level access works because of `SelfSustaining` — see [conventions.md](conventions.md#selfsustaining--class-level-singletons).
+These are attributes on the singleton; handle and class-level access work via `BoundSingleton` — see [conventions.md](conventions.md#boundsingleton--process-wide-singletons).
 
 ## Per-tenant settings access
 
@@ -185,6 +185,6 @@ These routes are mounted bare on `/` by default so the edge gateway cannot reach
 
 ## Related
 
-- [Conventions](conventions.md) — `TC` alias, `SelfSustaining` mechanics.
+- [Conventions](conventions.md) — `TC` handle, `BoundSingleton` mechanics.
 - [Tenant](tenant.md) — per-tenant resolution, cache → Mongo → YAML.
 - [Launcher](launcher.md) — when `Configs(...)` is constructed.

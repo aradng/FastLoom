@@ -17,11 +17,8 @@ def _bind_configs(**overrides):
 
 @pytest.fixture(autouse=True)
 def _clean_singletons():
-    RedisHandler.unbind()
-    Configs.unbind()
-    yield
-    RedisHandler.unbind()
-    Configs.unbind()
+    with RedisHandler.unbound(), Configs.unbound():
+        yield
 
 
 def test_none_when_redis_handler_unbound():
