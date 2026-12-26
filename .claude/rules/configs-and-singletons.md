@@ -5,14 +5,14 @@ paths: ["**/*.py"]
 
 # Configs and SelfSustaining
 
-These two concepts are paired — `Configs` is a `SelfSustaining` subclass, and almost every misuse comes from forgetting that. Full human-facing explanation lives in `docs/conventions.md`; the rules below are what to follow when writing or reviewing code.
+These two concepts are paired — `Configs` is a descriptor-backed singleton (`Configs.handle(Settings, TenantSettings)` returns a lazy instance handle with plain `@property` accessors), while `SelfSustaining` still backs legacy singletons (`RabbitSubscriber`, `KafkaSubscriber`, `RedisHandler`). Full human-facing explanation lives in `docs/conventions.md`; the rules below are what to follow when writing or reviewing code.
 
 ## Reading settings
 
-- **Use `TC.general.FIELD` (or `Configs.general.FIELD`) — never instantiate the settings class yourself.** The launcher constructs `Configs(Settings, TenantSettings)` once at startup; everywhere else, read through the class.
-- **Alias `Configs` as `TC` in `settings.py`** for ergonomics:
+- **Use `TC.general.FIELD` — never instantiate the settings class yourself.** The launcher constructs `Configs(Settings, TenantSettings)` once at startup; everywhere else, read through `TC`.
+- **Declare `TC` as a lazy handle in `settings.py`** (zero side effects at import time; the older `TC: type[Configs[Settings, TenantSettings]] = Configs` form remains supported):
   ```python
-  TC: type[Configs[Settings, TenantSettings]] = Configs
+  TC = Configs.handle(Settings, TenantSettings)
   ```
 - **Don't write `Configs[CapabilitySettings].general` in new user code.** The library uses that form internally for PEP 695 type narrowing, but in service code plain `TC.general` is clearer. If you need narrowing for mypy, use `isinstance(TC.general, RedisSettings)`.
 

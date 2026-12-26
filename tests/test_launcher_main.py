@@ -64,8 +64,9 @@ def _build_launcher_app(
 ) -> FastAPI:
     def _fake_configs(_settings_cls, _tenant_cls):
         _bind_settings(settings)
-        Configs.self.tenant_schema = MagicMock()
-        Configs.self.tenant_schema.get_schema.return_value = {"type": "object"}
+        tenant_schema = MagicMock()
+        tenant_schema.get_schema.return_value = {"type": "object"}
+        Configs.self.tenant_schema = tenant_schema
 
     monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
     monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())

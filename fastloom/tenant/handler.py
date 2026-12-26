@@ -13,12 +13,12 @@ from fastloom.constants import (
 from fastloom.i18n.base import DoesNotExist
 from fastloom.launcher.utils import reload_app
 from fastloom.tenant.depends import TenantNotFound
-from fastloom.tenant.settings import ConfigAlias as Configs
+from fastloom.tenant.settings import Configs, ConfigsHandle
 
 
 def init_settings_endpoints(
     app: FastAPI,
-    configs: type[Configs[Any]],
+    configs: type[Configs[Any]] | ConfigsHandle[Any, Any],
 ) -> None:
     router = APIRouter()
 

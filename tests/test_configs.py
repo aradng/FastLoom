@@ -1,0 +1,121 @@
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from fastloom.settings.base import FastAPISettings
+from fastloom.settings.general import BaseGeneralSettings
+from fastloom.tenant.settings import Configs, ConfigsHandle
+from fastloom.test.fixtures.settings import override_fields, patched_settings
+
+
+class _ServiceSettings(BaseGeneralSettings):
+    ENVIRONMENT: str = "test"
+    FEATURE_FLAG: bool = False
+
+
+class _TenantSettings(BaseModel):
+    THEME: str = "light"
+
+
+@pytest.fixture(autouse=True)
+def _clean_configs():
+    Configs.unbind()
+    try:
+        yield
+    finally:
+        Configs.unbind()
+
+
+def test_configs_uses_no_custom_metaclass() -> None:
+    assert type(Configs) is type
+
+
+def test_handle_is_lazy_and_reads_bound_singleton() -> None:
+    tc = Configs.handle(_ServiceSettings, _TenantSettings)
+    assert isinstance(tc, ConfigsHandle)
+
+    with pytest.raises(AttributeError, match="not bound"):
+        _ = tc.general
+
+    with patched_settings(
+        _ServiceSettings(PROJECT_NAME="demo", FEATURE_FLAG=True),
+        {"acme": _TenantSettings(THEME="dark")},
+    ):
+        Configs(_ServiceSettings, _TenantSettings)
+        assert tc.general.PROJECT_NAME == "demo"
+        assert tc.general.FEATURE_FLAG is True
+        assert tc.documents_enabled is False
+        assert tc.cache_enabled is False
+
+        with override_fields(FEATURE_FLAG=False):
+            assert tc.general.FEATURE_FLAG is False
+        assert tc.general.FEATURE_FLAG is True
+
+
+async def test_handle_tenant_lookup_and_direct_call() -> None:
+    tc = Configs.handle(_ServiceSettings, _TenantSettings)
+
+    with patched_settings(
+        _ServiceSettings(PROJECT_NAME="demo"),
+        {"acme": _TenantSettings(THEME="dark")},
+    ):
+        tc()
+        tenant = await tc.get("acme")
+        assert tenant.THEME == "dark"
+        assert (await tc["acme"]).THEME == "dark"
+
+
+def test_class_alias_and_subscript_remain_compatible() -> None:
+    tc: type[Configs[_ServiceSettings, _TenantSettings]] = Configs
+
+    with patched_settings(_ServiceSettings(PROJECT_NAME="compat")):
+        tc(_ServiceSettings, _TenantSettings)
+        assert tc.general.PROJECT_NAME == "compat"
+        assert tc.self.general.PROJECT_NAME == "compat"
+        assert Configs[FastAPISettings].general.PROJECT_NAME == "compat"
+
+
+def test_handle_and_class_alias_type_check_with_ty(tmp_path: Path) -> None:
+    source = tmp_path / "use_configs.py"
+    source.write_text(
+        "from pydantic import BaseModel\n"
+        "from fastloom.settings.base import FastAPISettings\n"
+        "from fastloom.tenant.settings import Configs\n"
+        "class S(FastAPISettings):\n"
+        "    FLAG: bool = True\n"
+        "class T(BaseModel):\n"
+        "    THEME: str = 'light'\n"
+        "TC_HANDLE = Configs.handle(S, T)\n"
+        "TC_CLASS: type[Configs[S, T]] = Configs\n"
+        "def ok() -> tuple[bool, str, str]:\n"
+        "    return (\n"
+        "        TC_HANDLE.general.FLAG,\n"
+        "        TC_CLASS.general.PROJECT_NAME,\n"
+        "        Configs[FastAPISettings].general.API_PREFIX,\n"
+        "    )\n"
+        "def bad() -> int:\n"
+        "    return TC_HANDLE.general.PROJECT_NAME\n"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ty",
+            "check",
+            "--python",
+            sys.prefix,
+            "--output-format",
+            "concise",
+            str(source),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert out.count("error[") == 1, out
+    assert "expected `int`, found `str`" in out
