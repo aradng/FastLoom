@@ -65,7 +65,7 @@ def optional_fieldinfo(
         field.default_factory = None
         field.validate_default = False
         if field.annotation is not None:
-            field.annotation = cast(type[Any], field.annotation | None)
+            field.annotation = cast(Any, field.annotation) | None
     return field.annotation, field
 
 

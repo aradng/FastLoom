@@ -103,7 +103,9 @@ def patch_tenant_loader_at_import[V: BaseModel, T: BaseModel](
         kwargs["config_stream"] = yaml_text
         return _load_settings(*args, **kwargs)
 
-    _tenant_settings.load_settings = _test_load_settings
+    _tenant_settings.load_settings = (  # ty: ignore[invalid-assignment]
+        _test_load_settings
+    )
 
 
 @pytest.fixture

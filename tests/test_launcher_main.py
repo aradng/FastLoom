@@ -71,19 +71,16 @@ def _build_launcher_app(
     monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())
     monkeypatch.setattr(launcher_main, "get_app", lambda: service_app)
     monkeypatch.setattr(launcher_main, "setup_brokers", Mock())
-    monkeypatch.setattr(
-        launcher_main,
-        "Configs",
-        type(
-            "_CfgProxy",
-            (),
-            {
-                "__new__": lambda cls, *a, **kw: _fake_configs(*a, **kw),
-                "__class_getitem__": lambda cls, _item: Configs,
-                "cache_enabled": False,
-            },
-        ),
-    )
+
+    class _CfgProxy:
+        cache_enabled = False
+        self: Configs
+
+        def __new__(cls, *a, **kw):
+            _fake_configs(*a, **kw)
+            cls.self = Configs.self
+
+    monkeypatch.setattr(launcher_main, "Configs", _CfgProxy)
     return launcher_main.app.__wrapped__()
 
 
@@ -98,7 +95,7 @@ def test_app_instruments_and_constructs_subscribers_before_get_app(
         SENTRY_ENABLED=1,
     )
     configs = MagicMock()
-    configs.__getitem__.return_value.general = settings
+    configs.self.general = settings
 
     manager = Mock()
     service_app = Mock(additional_instruments=[], otel_sampling=None)
@@ -139,7 +136,7 @@ def test_main_binds_to_the_host_from_the_environment(
     else:
         monkeypatch.setenv("APP_HOST", env)
     configs = MagicMock()
-    configs.__getitem__.return_value.general = LauncherSettings()
+    configs.self.general = LauncherSettings()
     run = Mock()
     monkeypatch.setattr(launcher_main, "Configs", configs)
     monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())

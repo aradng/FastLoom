@@ -127,7 +127,7 @@ class BaseDocumentSignal(Document):
     def get_publisher(cls, operation: Operations):
         return RabbitSubscriber.publisher(
             routing_key=cls.get_subscription_topic(operation),
-            schema=SignalMessage[cls],  # type: ignore[valid-type]
+            schema=SignalMessage[cls],  # ty: ignore[invalid-type-form]
         )
 
 

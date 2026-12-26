@@ -25,11 +25,11 @@ class BaseTenantSettingCache(BaseCache):
     id: str = Field(primary_key=True)
 
 
-class HostTenantMapping(BaseCache, index=True):  # type: ignore[call-arg]
+class HostTenantMapping(BaseCache, index=True):
     host: str = Field(primary_key=True)
     tenant: str = Field(index=True)
 
-    class Meta:
+    class Meta(BaseCache.Meta):
         model_key_prefix = "host_mapping"
 
 

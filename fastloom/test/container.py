@@ -51,7 +51,9 @@ def create_container(
     if port and host_ip is not None:
         # NOTE: docker-py binds one interface only through a (host_ip,)
         # tuple, which testcontainers' with_bind_ports() rejects in 4.16+.
-        container.ports[str(port)] = (host_ip,)  # type: ignore[assignment]
+        container.ports[str(port)] = (  # ty: ignore[invalid-assignment]
+            host_ip,
+        )
     elif port:
         container.with_exposed_ports(port)
     if commands:

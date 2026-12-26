@@ -123,9 +123,13 @@ def _patch_tombstone_consumption(
             return None
         return await original_decode_message(self, msg)
 
-    parser_cls.parse_message = parse_message
-    parser_cls.decode_message = decode_message
-    parser_cls._fastloom_tombstone_consumption = True
+    parser_cls.parse_message = parse_message  # ty: ignore[invalid-assignment]
+    parser_cls.decode_message = (  # ty: ignore[invalid-assignment]
+        decode_message
+    )
+    parser_cls._fastloom_tombstone_consumption = (  # ty: ignore[missing-attribute]
+        True
+    )
 
     _patch_fastapi_body_wrapping()
 
@@ -226,7 +230,7 @@ def _patch_fastapi_body_wrapping() -> None:
 
         return parsed_consumer
 
-    route.build_faststream_to_fastapi_parser = (
+    route.build_faststream_to_fastapi_parser = (  # ty: ignore[invalid-assignment]
         build_faststream_to_fastapi_parser
     )
 

@@ -3,8 +3,7 @@ from functools import wraps
 from os import getpid, getppid
 
 from fastloom.cache.lifehooks import RedisHandler
-from fastloom.settings.base import ProjectSettings
-from fastloom.tenant.settings import ConfigAlias as Configs
+from fastloom.tenant.settings import Configs
 
 
 class RedisGuardGate:
@@ -44,9 +43,7 @@ class RedisGuardGate:
     ):
         if scope_to_parent:
             key = f"{getppid()}:{key}"
-        self.key = (
-            f"{Configs[ProjectSettings].general.PROJECT_NAME}:lock:{key}"  # type: ignore[misc]
-        )
+        self.key = f"{Configs.self.general.PROJECT_NAME}:lock:{key}"
         self.ttl = ttl
         self.grace = grace
 
