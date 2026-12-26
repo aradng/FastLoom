@@ -38,7 +38,7 @@ else:
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
-from fastloom.meta import BoundAttr, BoundSingleton, Token
+from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.tenant.depends import (
     BaseGetFrom,
@@ -72,89 +72,6 @@ T = TypeVar("T", bound=BaseModel)
 V = TypeVar("V", bound=BaseModel, default=BaseModel)
 
 
-class ConfigsHandle(Generic[T, V]):
-    def __init__(
-        self,
-        service_cls: type[T],
-        tenant_cls: type[V],
-    ) -> None:
-        self.service_cls = service_cls
-        self.tenant_cls = tenant_cls
-
-    def __call__(
-        self,
-        service_cls: type[T] | None = None,
-        tenant_cls: type[V] | None = None,
-    ) -> "Configs[T, V]":
-        return Configs(
-            service_cls if service_cls is not None else self.service_cls,
-            tenant_cls if tenant_cls is not None else self.tenant_cls,
-        )
-
-    @property
-    def self(self) -> "Configs[T, V]":
-        return cast("Configs[T, V]", Configs._require_bound())
-
-    @property
-    def general(self) -> T:
-        return self.self.general
-
-    @property
-    def settings(self) -> MutableMapping[str, T]:
-        return self.self.settings
-
-    @property
-    def from_(self) -> TenantDependancySelector[T]:
-        return self.self.from_
-
-    @property
-    def settings_from(self) -> GetSettingsFrom[V]:
-        return self.self.settings_from
-
-    @property
-    def auth(self) -> JWTAuth:
-        return self.self.auth
-
-    @property
-    def optional_auth(self) -> OptionalJWTAuth:
-        return self.self.optional_auth
-
-    @property
-    def documents_enabled(self) -> bool:
-        return self.self.documents_enabled
-
-    @property
-    def cache_enabled(self) -> bool:
-        return self.self.cache_enabled
-
-    @property
-    def tenant_schema(self) -> SettingCacheSchema[V]:
-        return self.self.tenant_schema
-
-    def __getitem__(self, tenant: str):
-        return self.self.get(tenant)
-
-    async def get(self, tenant: str) -> V:
-        return await self.self.get(tenant)
-
-    def __setitem__(self, tenant: str, value: V):
-        return self.self.set(tenant, value)
-
-    async def set(self, tenant: str, value: V) -> None:
-        await self.self.set(tenant, value)
-
-    def bind(
-        self, instance: "Configs[T, V]"
-    ) -> Token["Configs[Any, Any] | None"]:
-        return Configs.bind(instance)
-
-    def unbind(self) -> Token["Configs[Any, Any] | None"]:
-        return Configs.unbind()
-
-    def reset(self, token: Token["Configs[Any, Any] | None"]) -> None:
-        Configs.reset(token)
-
-
 class Configs(BoundSingleton, Generic[T, V]):
     settings: BoundAttr[MutableMapping[str, T]] = BoundAttr()
     general: BoundAttr[T] = BoundAttr()
@@ -172,19 +89,32 @@ class Configs(BoundSingleton, Generic[T, V]):
     @classmethod
     def handle[S: BaseModel](
         cls, service_cls: type[S]
-    ) -> ConfigsHandle[S, BaseModel]: ...
+    ) -> "Configs[S, BaseModel]": ...
 
     @overload
     @classmethod
     def handle[S: BaseModel, U: BaseModel](
         cls, service_cls: type[S], tenant_cls: type[U]
-    ) -> ConfigsHandle[S, U]: ...
+    ) -> "Configs[S, U]": ...
 
     @classmethod
     def handle(
         cls, service_cls: type[Any], tenant_cls: type[Any] = BaseModel
-    ) -> ConfigsHandle[Any, Any]:
-        return ConfigsHandle(service_cls, tenant_cls)
+    ) -> "Configs[Any, Any]":
+        handle = cls.__new__(cls)
+        handle.service_cls = service_cls
+        handle.tenant_cls = tenant_cls
+        return handle
+
+    def __call__(
+        self,
+        service_cls: type[T] | None = None,
+        tenant_cls: type[V] | None = None,
+    ) -> "Configs[T, V]":
+        return Configs(
+            service_cls if service_cls is not None else self.service_cls,
+            tenant_cls if tenant_cls is not None else self.tenant_cls,
+        )
 
     def __init__(
         self,

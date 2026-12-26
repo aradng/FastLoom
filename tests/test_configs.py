@@ -10,7 +10,7 @@ from fastloom.settings.base import FastAPISettings
 from fastloom.settings.general import BaseGeneralSettings
 from fastloom.signals.kafka.depends import KafkaSubscriber
 from fastloom.signals.rabbit.depends import RabbitSubscriber
-from fastloom.tenant.settings import Configs, ConfigsHandle
+from fastloom.tenant.settings import Configs
 from fastloom.test.fixtures.settings import override_fields, patched_settings
 
 
@@ -46,7 +46,7 @@ def test_redis_handler_enabled_defaults_false_when_unbound() -> None:
 
 def test_handle_is_lazy_and_reads_bound_singleton() -> None:
     tc = Configs.handle(_ServiceSettings, _TenantSettings)
-    assert isinstance(tc, ConfigsHandle)
+    assert isinstance(tc, Configs)
 
     with pytest.raises(AttributeError, match="not bound"):
         _ = tc.general

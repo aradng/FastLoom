@@ -27,15 +27,15 @@ class BoundAttr[A]:
         self.name = name
 
     def __get__(self, instance: Any, owner: Any) -> A:
-        target = instance if instance is not None else owner._self
-        if target is None:
-            if self.default is not _MISSING:
-                return self.default
-            raise AttributeError(f"{owner.__name__} is not bound")
-        if self.name in target.__dict__:
+        if instance is not None and self.name in instance.__dict__:
+            return instance.__dict__[self.name]
+        target = owner._self
+        if target is not None and self.name in target.__dict__:
             return target.__dict__[self.name]
         if self.default is not _MISSING:
             return self.default
+        if target is None:
+            raise AttributeError(f"{owner.__name__} is not bound")
         raise AttributeError(self.name)
 
     def __set__(self, instance: Any, value: A) -> None:
@@ -46,11 +46,7 @@ class BoundSelf:
     def __get__[C: "BoundSingleton"](
         self, instance: C | None, owner: type[C]
     ) -> C:
-        return (
-            instance
-            if instance is not None
-            else cast(C, owner._require_bound())
-        )
+        return cast(C, owner._require_bound())
 
 
 class BoundSingleton:

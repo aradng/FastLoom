@@ -254,10 +254,10 @@ class KafkaSubscriber(BoundSingleton):
     """Owns the shared FastStream KafkaRouter singleton."""
 
     router: BoundAttr[KafkaRouter] = BoundAttr()
-    _base_delay: BoundAttr[int] = BoundAttr()
-    _max_delay: BoundAttr[int] = BoundAttr()
-    _exceptions: BoundAttr[tuple[type[Exception], ...]] = BoundAttr()
-    _retry_state: BoundAttr[dict[tuple[str, int], _RetryState]] = BoundAttr()
+    _base_delay: int
+    _max_delay: int
+    _exceptions: tuple[type[Exception], ...]
+    _retry_state: dict[tuple[str, int], _RetryState]
 
     def __init__(
         self,
