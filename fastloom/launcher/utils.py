@@ -64,23 +64,37 @@ def get_tenant_cls() -> SettingsCls:
 
 def setup_brokers() -> None:
     from fastloom.extras import AIO_PIKA_INSTALLED, CONFLUENT_KAFKA_INSTALLED
+    from fastloom.launcher.settings import LauncherSettings
     from fastloom.monitoring import instrument_brokers
+    from fastloom.observability.settings import ObservabilitySettings
     from fastloom.signals.kafka.depends import KafkaSubscriber
-    from fastloom.signals.kafka.settings import KafkaSettings
-    from fastloom.signals.rabbit.depends import RabbitSubscriber
+    from fastloom.signals.kafka.settings import (
+        KafkaSettings,
+        KafkaSubscriptable,
+    )
+    from fastloom.signals.rabbit.depends import (
+        RabbitSubscriber,
+        RabbitSubscriptable,
+    )
     from fastloom.signals.rabbit.settings import RabbitmqSettings
     from fastloom.tenant.settings import Configs
 
-    general = Configs.self.general
-    instrument_brokers(general)
-    if isinstance(general, RabbitmqSettings):
-        RabbitSubscriber(general)
+    instrument_brokers(Configs[ObservabilitySettings].general)
+    if isinstance(
+        Configs[RabbitSubscriptable].general,
+        RabbitmqSettings,
+    ):
+        RabbitSubscriber(Configs[RabbitSubscriptable].general)
     elif AIO_PIKA_INSTALLED:
         logging.warning("Settings Does Not Inherit from RabbitmqSettings")
-    if isinstance(general, KafkaSettings):
+    if isinstance(
+        Configs[KafkaSubscriptable].general,
+        KafkaSettings,
+    ):
+        debug = Configs[LauncherSettings].general.DEBUG
         KafkaSubscriber(
-            general,
-            allow_auto_create_topics=general.DEBUG,
+            Configs[KafkaSubscriptable].general,
+            allow_auto_create_topics=debug,
         )
     elif CONFLUENT_KAFKA_INSTALLED:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
@@ -90,6 +104,7 @@ def reload_app():
     import inspect
     from pathlib import Path
 
+    from fastloom.launcher.settings import LauncherSettings
     from fastloom.tenant.settings import Configs
 
     Path(
@@ -100,7 +115,7 @@ def reload_app():
             )
         ).filename
     ).touch()
-    if not Configs.self.general.DEBUG:
+    if not Configs[LauncherSettings].general.DEBUG:
         os.kill(os.getppid(), signal.SIGHUP)
 
 

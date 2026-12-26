@@ -2,7 +2,7 @@ import json
 from collections.abc import Generator
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -67,9 +67,20 @@ class FileMessage(Filename, FileContentData):
 FileIn = Annotated[Filename | None, Field(None)]
 
 
-class BaseFile(Filename, FileContentData):
-    path: MediaPath = None
-    matched: bool
+class _FileMatchBase(Filename):
+    if TYPE_CHECKING:
+
+        @property
+        def path(self) -> Path | str | None: ...
+
+        @property
+        def content_type(self) -> str | None: ...
+
+        @property
+        def content_length(self) -> int | None: ...
+
+        @property
+        def matched(self) -> bool: ...
 
     @model_validator(mode="after")
     def validate_content_length_and_matched(self):
@@ -89,24 +100,23 @@ class BaseFile(Filename, FileContentData):
         return self
 
 
-class UnmatchedFile(BaseFile):
-    path: NoneField = None  # ty: ignore[incompatible-mutable-override]
-    content_type: NoneField = None  # ty: ignore[incompatible-mutable-override]
-    content_length: NoneField = (  # ty: ignore[incompatible-mutable-override]
-        None
-    )
-    matched: Literal[False] = False  # ty: ignore[incompatible-mutable-override]
+class BaseFile(FileContentData, _FileMatchBase):
+    path: MediaPath = None
+    matched: bool
 
 
-class MatchedFile(BaseFile):
-    path: RequiredMediaPath = Field(  # ty: ignore[incompatible-mutable-override]
-        default_factory=Path
-    )
-    content_type: str = Field(  # ty: ignore[incompatible-mutable-override]
-        default_factory=str
-    )
-    content_length: int = -1  # ty: ignore[incompatible-mutable-override]
-    matched: Literal[True] = True  # ty: ignore[incompatible-mutable-override]
+class UnmatchedFile(_FileMatchBase):
+    path: NoneField = None
+    content_type: NoneField = None
+    content_length: NoneField = None
+    matched: Literal[False] = False
+
+
+class MatchedFile(_FileMatchBase):
+    path: RequiredMediaPath = Field(default_factory=Path)
+    content_type: str = Field(default_factory=str)
+    content_length: int = -1
+    matched: Literal[True] = True
 
 
 FileField = Annotated[

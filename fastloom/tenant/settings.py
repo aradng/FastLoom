@@ -1,9 +1,10 @@
 from collections.abc import MutableMapping
 from contextlib import suppress
 from types import new_class
-from typing import TYPE_CHECKING, Annotated, TypeVar, cast
+from typing import TYPE_CHECKING, Annotated, Any, Generic, cast
 
 from pydantic import BaseModel, StringConstraints
+from typing_extensions import TypeVar
 
 from fastloom.auth.depends import (
     JWTAuth,
@@ -60,19 +61,41 @@ class GetSettingsFrom[V](BaseGetFrom):
         return await Configs.self.get(tenant)
 
 
-class Configs[T: BaseModel, V: BaseModel](SelfSustaining):
-    settings: MutableMapping[str, T]
-    general: T
-    from_: TenantDependancySelector[T]
-    settings_from: GetSettingsFrom[V]
-    auth: JWTAuth
-    optional_auth: OptionalJWTAuth
-    documents_enabled: bool = False
-    cache_enabled: bool
-    service_cls: type[T]
-    tenant_cls: type[V]
-    # cache
-    tenant_schema: SettingCacheSchema[V]
+T = TypeVar("T", bound=BaseModel)
+V = TypeVar("V", bound=BaseModel, default=BaseModel)
+
+if TYPE_CHECKING:
+
+    class _Forwarded[A]:
+        def __get__(self, instance: Any, owner: Any) -> A: ...
+        def __set__(self, instance: Any, value: A) -> None: ...
+
+
+class Configs(SelfSustaining, Generic[T, V]):
+    if TYPE_CHECKING:
+        settings: _Forwarded[MutableMapping[str, T]]
+        general: _Forwarded[T]
+        from_: _Forwarded[TenantDependancySelector[T]]
+        settings_from: _Forwarded[GetSettingsFrom[V]]
+        auth: _Forwarded[JWTAuth]
+        optional_auth: _Forwarded[OptionalJWTAuth]
+        documents_enabled: _Forwarded[bool]
+        cache_enabled: _Forwarded[bool]
+        service_cls: _Forwarded[type[T]]
+        tenant_cls: _Forwarded[type[V]]
+        tenant_schema: _Forwarded[SettingCacheSchema[V]]
+    else:
+        settings: MutableMapping[str, T]
+        general: T
+        from_: TenantDependancySelector[T]
+        settings_from: GetSettingsFrom[V]
+        auth: JWTAuth
+        optional_auth: OptionalJWTAuth
+        documents_enabled: bool = False
+        cache_enabled: bool
+        service_cls: type[T]
+        tenant_cls: type[V]
+        tenant_schema: SettingCacheSchema[V]
 
     def __init__(
         self,
@@ -203,5 +226,4 @@ class Configs[T: BaseModel, V: BaseModel](SelfSustaining):
             await self.tenant_schema.document.model_validate(stripped).save()
 
 
-T = TypeVar("T", bound=BaseModel)
 ConfigAlias = Configs[T, BaseModel]

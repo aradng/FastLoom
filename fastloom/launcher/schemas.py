@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Self
 import logfire
 from starlette.types import ASGIApp
 
+from fastloom.cache.settings import RedisSettings
 from fastloom.db.signals import BaseDocumentSignal
 from fastloom.monitoring import Instrument
 from fastloom.signals.kafka.depends import KafkaSubscriber
@@ -42,6 +43,7 @@ from starlette.types import Lifespan
 from fastloom.cache.healthcheck import get_healthcheck as cache_hc
 from fastloom.db.healthcheck import get_healthcheck as db_hc
 from fastloom.db.lifehooks import get_models, init_db
+from fastloom.db.settings import MongoSettings
 from fastloom.healthcheck.handler import init_healthcheck
 from fastloom.i18n.base import CustomI18NException
 from fastloom.i18n.handler import i18n_exception_handler
@@ -109,23 +111,27 @@ class App(BaseModel):
     async def load_db(self):
         if not self.models:
             return
-        general = Configs.self.general
         await init_db(
-            database_name=general.MONGO_DATABASE,
-            models=self.models + [Configs.self.tenant_schema.document],
-            mongo_uri=general.MONGO_URI,
+            database_name=Configs[MongoSettings].general.MONGO_DATABASE,
+            models=self.models + [Configs.tenant_schema.document],
+            mongo_uri=Configs[MongoSettings].general.MONGO_URI,
         )
 
     def load_healthchecks(self, app: FastAPI) -> None:
         handlers: list[Healthcheck] = list(self.healthchecks)
-        general = Configs.self.general
         if self.cache_healthcheck:
-            handlers.append(cache_hc(general.REDIS_URL))
+            handlers.append(cache_hc(Configs[RedisSettings].general.REDIS_URL))
         if self.models:
-            handlers.append(db_hc(general.MONGO_URI))
-        if self.signals_module and isinstance(general, RabbitmqSettings):
+            handlers.append(db_hc(Configs[MongoSettings].general.MONGO_URI))
+        if self.signals_module and isinstance(
+            Configs[RabbitmqSettings].general,
+            RabbitmqSettings,
+        ):
             handlers.append(signal_hc(RabbitSubscriber.router))
-        if self.signals_module and isinstance(general, KafkaSettings):
+        if self.signals_module and isinstance(
+            Configs[KafkaSettings].general,
+            KafkaSettings,
+        ):
             handlers.append(kafka_signal_hc(KafkaSubscriber.router))
 
         init_healthcheck(app=app, healthcheck_handlers=handlers)
@@ -151,8 +157,15 @@ class App(BaseModel):
         if self.signals_module is None:
             return self
 
-        general = Configs.self.general
-        if isinstance(general, (RabbitmqSettings, KafkaSettings)):
+        has_rabbit = isinstance(
+            Configs[RabbitmqSettings].general,
+            RabbitmqSettings,
+        )
+        has_kafka = isinstance(
+            Configs[KafkaSettings].general,
+            KafkaSettings,
+        )
+        if has_rabbit or has_kafka:
             return self
 
         raise ValidationError(

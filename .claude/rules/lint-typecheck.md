@@ -48,7 +48,7 @@ If a hook fails: fix the underlying issue, re-stage, and create a **new** commit
 - `B008` (function call in default arg): use `Field(default_factory=...)` for pydantic, `lambda` for callables.
 - `UP*` (pyupgrade): apply `--fix`; don't manually edit if `ruff --fix` will do it.
 - `SIM*` (flake8-simplify): often legitimate; review the suggestion before silencing.
-- `Configs.self.general`: prefer `Configs.self.general` (with `isinstance` narrowing) over `Configs[X].general` inside the library so `ty` checks without ignores.
+- `Configs[X].general`: works natively in `ty` via the `TYPE_CHECKING` descriptor on `Configs`, with no `# ty: ignore` needed.
 
 ## Hooks: never skip
 

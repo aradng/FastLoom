@@ -12,6 +12,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
 from fastloom.cache.http import setup_http_cache
+from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
@@ -27,10 +28,15 @@ from fastloom.logging.settings import LoggingSettings
 from fastloom.mcp.lifehooks import get_mcp_asgi, mcp_lifespan
 from fastloom.mcp.settings import MCPSettings
 from fastloom.monitoring import InitMonitoring
+from fastloom.observability.settings import ObservabilitySettings
+from fastloom.settings.base import FastAPISettings
 from fastloom.signals.kafka.depends import KafkaSubscriber
-from fastloom.signals.kafka.settings import KafkaSettings
+from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.signals.lifehooks import init_streams
-from fastloom.signals.rabbit.depends import RabbitSubscriber
+from fastloom.signals.rabbit.depends import (
+    RabbitSubscriber,
+    RabbitSubscriptable,
+)
 from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.tenant.settings import Configs
 
@@ -54,17 +60,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 @lru_cache
 def app():
     Configs(get_settings_cls(), get_tenant_cls())
-    general = Configs.self.general
-    if isinstance(general, LoggingSettings):
-        setup_logging(general)
+    if isinstance(Configs[LoggingSettings].general, LoggingSettings):
+        setup_logging(Configs[LoggingSettings].general)
     setup_brokers()
     service_app = get_app()
     lifespans = [lifespan]
-    if isinstance(general, MCPSettings):
+    if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)
+    fastapi_settings = Configs[FastAPISettings].general
 
     with InitMonitoring(
-        general,
+        Configs[ObservabilitySettings].general,
         instruments=service_app.additional_instruments,
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
@@ -72,12 +78,14 @@ def app():
             lifespan=combine_lifespans(
                 *(lifespans + [service_app.lifespan_fn])
             ),
-            title=general.PROJECT_NAME,
+            title=fastapi_settings.PROJECT_NAME,
             dependencies=[Depends(get_language)],
             swagger_ui_init_oauth={
                 "additionalQueryStringParams": {"browser": "false"},
             },
-            openapi_url="/openapi.json" if general.DOCS_ENABLED else None,
+            openapi_url=(
+                "/openapi.json" if fastapi_settings.DOCS_ENABLED else None
+            ),
         )
         internal_app = FastAPI(
             dependencies=[Depends(get_language)],
@@ -105,19 +113,25 @@ def app():
             allow_methods=["*"],
             allow_headers=["*"],
         )
-        setup_http_cache(public_app, general)
+        setup_http_cache(public_app, Configs[RedisSettings].general)
         service_app.load_exception_handlers(internal_app)
         service_app.load_exception_handlers(public_app)
         service_app.load_healthchecks(internal_app)
         service_app.load_healthchecks(public_app)
         service_app.load_system_endpoints(internal_app)
-        if isinstance(general, LauncherSettings) and general.SETTINGS_PUBLIC:
+        if (
+            isinstance(Configs[LauncherSettings].general, LauncherSettings)
+            and Configs[LauncherSettings].general.SETTINGS_PUBLIC
+        ):
             service_app.load_system_endpoints(public_app)
 
         service_app.load_internal_routes(internal_app)
         service_app.load_routes(public_app)
         service_app.load_mounts(public_app)
-        if isinstance(general, MCPSettings) and general.MCP_ENABLED:
+        if (
+            isinstance(Configs[MCPSettings].general, MCPSettings)
+            and Configs[MCPSettings].general.MCP_ENABLED
+        ):
             public_app.router.routes.append(
                 Route(
                     MCP_PATH,
@@ -126,15 +140,15 @@ def app():
                     include_in_schema=False,
                 )
             )
-        if isinstance(general, RabbitmqSettings):
+        if isinstance(Configs[RabbitSubscriptable].general, RabbitmqSettings):
             public_app.include_router(RabbitSubscriber.router)
-        if isinstance(general, KafkaSettings):
+        if isinstance(Configs[KafkaSubscriptable].general, KafkaSettings):
             public_app.include_router(KafkaSubscriber.router)
-        monitor.instrument(internal_app, general)
-        monitor.instrument(public_app, general)
+        monitor.instrument(internal_app, fastapi_settings)
+        monitor.instrument(public_app, fastapi_settings)
         # NOTE: FastAPI instrumentation has to be after
         # all middlewares and routes are loaded
-        app.mount(general.API_PREFIX or "/", public_app)
+        app.mount(fastapi_settings.API_PREFIX or "/", public_app)
         app.mount("/", internal_app)
         for _ in iter_route_contexts(public_app.routes):
             pass
@@ -145,7 +159,7 @@ def app():
 
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
-    launcher_settings = Configs.self.general
+    launcher_settings = Configs[LauncherSettings].general
     uvicorn.run(
         app=f"{__name__}:app",
         host=launcher_settings.APP_HOST,
