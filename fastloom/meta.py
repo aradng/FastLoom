@@ -104,11 +104,21 @@ class BoundSingleton:
 
     @classmethod
     @contextmanager
-    def bound(cls, instance: Self | None = None) -> Generator[Self | None]:
+    def bound(cls, instance: Self) -> Generator[Self]:
         previous = cls._self
         cls._self = instance
         try:
             yield instance
+        finally:
+            cls._self = previous
+
+    @classmethod
+    @contextmanager
+    def unbound(cls) -> Generator[None]:
+        previous = cls._self
+        cls._self = None
+        try:
+            yield
         finally:
             cls._self = previous
 

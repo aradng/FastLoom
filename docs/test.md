@@ -340,6 +340,6 @@ async def test_tenant_override(TC, tenant_name):
 
 ## Related
 
-- [Conventions](conventions.md) — `SelfSustaining` is what makes the singleton reset trick possible.
+- [Conventions](conventions.md) — `BoundSingleton` (`bound()` / `unbound()`) is what makes singleton test isolation work.
 - [Auth](auth.md) — what `mock_authz` is stubbing out.
 - [Settings](settings.md) — the `Settings` / `TenantSettings` shape the fixtures expect.

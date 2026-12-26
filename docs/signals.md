@@ -168,7 +168,7 @@ Things to know before relying on it:
 
 `auto_offset_reset` has no broker-level equivalent — unlike `ack_policy`, it isn't composed from a shared config object, it flows straight from each `@subscriber(...)` call into the raw confluent-kafka consumer config. Pass it per-subscriber (see the example above).
 
-`KafkaSubscriber` can't subclass `KafkaRouter` directly to drop the `.router.` indirection — `SelfSustainingMeta` only proxies attribute names that are *missing* from the class (via `__getattr__`); inheriting from `KafkaRouter` would make its methods present via normal MRO lookup, so `KafkaSubscriber.subscriber` would resolve to the raw unbound function instead of routing through the singleton, breaking at call time. A classmethod-forwarding wrapper (`KafkaSubscriber.subscriber(...)` delegating to `cls.router.subscriber(...)`) was tried and works, but degrades the call site's type information to `Any` for no real benefit over `KafkaSubscriber.router.subscriber(...)`, so it was dropped.
+`KafkaSubscriber` exposes `KafkaSubscriber.router` rather than subclassing `KafkaRouter` directly — inheriting `KafkaRouter` would bind its methods directly on the class instead of routing through the active singleton instance, and a classmethod-forwarding wrapper (`KafkaSubscriber.subscriber(...)` delegating to `cls.router.subscriber(...)`) degrades the call site's type information to `Any` for no real benefit over `KafkaSubscriber.router.subscriber(...)`.
 
 The launcher includes `KafkaSubscriber.router` in the FastAPI app so AsyncAPI docs render at `<API_PREFIX>/kafkaapi`.
 

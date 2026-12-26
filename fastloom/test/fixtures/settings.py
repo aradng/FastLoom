@@ -55,7 +55,7 @@ def tc_context[V: BaseModel, T: BaseModel](
 
     with (
         patched_settings(service_settings, tenant_settings),
-        Configs.bound(None),
+        Configs.unbound(),
     ):
         yield Configs(get_settings_cls(), get_tenant_cls())
 

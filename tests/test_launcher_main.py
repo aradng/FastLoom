@@ -35,13 +35,14 @@ class _FullLauncherSettings(
 
 @pytest.fixture(autouse=True)
 def _clean_singletons():
-    Configs.unbind()
-    get_mcp.cache_clear()
-    get_mcp_asgi.cache_clear()
-    yield
-    Configs.unbind()
-    get_mcp.cache_clear()
-    get_mcp_asgi.cache_clear()
+    with Configs.unbound():
+        get_mcp.cache_clear()
+        get_mcp_asgi.cache_clear()
+        try:
+            yield
+        finally:
+            get_mcp.cache_clear()
+            get_mcp_asgi.cache_clear()
 
 
 def _bind_settings(settings: BaseModel) -> None:

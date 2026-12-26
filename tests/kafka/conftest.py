@@ -28,12 +28,12 @@ async def kafka_subscriber(kafka_container):
         KAFKA_URI=kafka_container.get_bootstrap_server(),
         OTEL_ENABLED=1,
     )
-    subscriber = KafkaSubscriber(settings)
-    try:
-        yield subscriber
-    finally:
-        await subscriber.router.broker.stop()
-        KafkaSubscriber.unbind()
+    with KafkaSubscriber.unbound():
+        subscriber = KafkaSubscriber(settings)
+        try:
+            yield subscriber
+        finally:
+            await subscriber.router.broker.stop()
 
 
 @pytest.fixture

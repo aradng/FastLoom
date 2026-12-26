@@ -36,10 +36,10 @@ def subscriber(monkeypatch):
     settings = KafkaSubscriptable(
         ENVIRONMENT="test", PROJECT_NAME="p", KAFKA_URI="localhost:1"
     )
-    sub = KafkaSubscriber(settings, base_delay=1, max_delay=8)
-    sub.slept = slept  # ty: ignore[missing-attribute]
-    yield sub
-    KafkaSubscriber.unbind()
+    with KafkaSubscriber.unbound():
+        sub = KafkaSubscriber(settings, base_delay=1, max_delay=8)
+        sub.slept = slept  # ty: ignore[missing-attribute]
+        yield sub
 
 
 @pytest.fixture
@@ -151,12 +151,10 @@ async def test_enable_idempotence_forces_acks_all():
     settings = KafkaSubscriptable(
         ENVIRONMENT="test", PROJECT_NAME="p", KAFKA_URI="localhost:1"
     )
-    try:
+    with KafkaSubscriber.unbound():
         sub = KafkaSubscriber(settings, acks=1, enable_idempotence=True)
         connection_config = (
             sub.router.broker.config.broker_config.connection_config
         )
         # -1 is librdkafka's resolved value for "all"
         assert connection_config.raw_producer_config["acks"] == -1
-    finally:
-        KafkaSubscriber.unbind()

@@ -12,7 +12,7 @@ Scaffold a FastAPI router that follows the project's conventions, wire it into `
 Look for these files at `cwd`:
 
 - `app.py` — must export `app: fastloom.launcher.schemas.App`. Read it to find the `routes=[...]` list and any module aliases.
-- `settings.py` — confirm `TC: type[Configs[Settings, TenantSettings]] = Configs` or similar.
+- `settings.py` — confirm `TC = Configs.handle(Settings, TenantSettings)` (or `TC: type[Configs[Settings, TenantSettings]] = Configs`).
 - An `api/` (or similar) package — routers usually live there. If multiple naming conventions exist (e.g. `<pkg>/api/`), follow whichever is already in use.
 
 If the project doesn't look like a fastloom service, ask the user to confirm before continuing.

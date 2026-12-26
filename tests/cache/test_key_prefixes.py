@@ -26,7 +26,7 @@ def test_setup_redis_scopes_all_cache_prefixes_by_project_name():
     configs.service_cls = _Settings
     configs.tenant_schema = SettingCacheSchema(BaseModel)
 
-    try:
+    with Configs.bound(configs):
         configs._setup_redis()
 
         assert BaseCache.Meta.global_key_prefix == "my_service:cache"
@@ -44,11 +44,8 @@ def test_setup_redis_scopes_all_cache_prefixes_by_project_name():
             == "tenant_settings"
         )
 
-        Configs.bind(configs)
         assert RedisGuardGate("bootstrap").key == "my_service:lock:bootstrap"
         assert (
             RedisGuardGate("tick_loop", scope_to_parent=True).key
             == f"my_service:lock:{getppid()}:tick_loop"
         )
-    finally:
-        Configs.unbind()

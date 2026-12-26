@@ -27,11 +27,8 @@ class _TenantSettings(BaseModel):
 
 @pytest.fixture(autouse=True)
 def _clean_configs():
-    Configs.unbind()
-    try:
+    with Configs.unbound():
         yield
-    finally:
-        Configs.unbind()
 
 
 def test_singletons_use_no_custom_metaclass() -> None:
@@ -40,10 +37,10 @@ def test_singletons_use_no_custom_metaclass() -> None:
 
 
 def test_redis_handler_enabled_defaults_false_when_unbound() -> None:
-    RedisHandler.unbind()
-    assert RedisHandler.enabled is False
-    with pytest.raises(AttributeError, match="not bound"):
-        _ = RedisHandler.redis
+    with RedisHandler.unbound():
+        assert RedisHandler.enabled is False
+        with pytest.raises(AttributeError, match="not bound"):
+            _ = RedisHandler.redis
 
 
 def test_bound_singleton_auto_wraps_annotations() -> None:
@@ -76,7 +73,7 @@ def test_bound_context_manager_restores_previous() -> None:
             super().__init__()
             self.label = label
 
-    with Scoped.bound(None):
+    with Scoped.unbound():
         Scoped("inner")
         assert Scoped.label == "inner"
     with pytest.raises(AttributeError, match="not bound"):
