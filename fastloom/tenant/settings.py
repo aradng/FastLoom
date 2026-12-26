@@ -1,7 +1,7 @@
 from collections.abc import MutableMapping
 from contextlib import suppress
 from types import new_class
-from typing import TYPE_CHECKING, Annotated, TypeVar
+from typing import TYPE_CHECKING, Annotated, TypeVar, cast
 
 from pydantic import BaseModel, StringConstraints
 
@@ -105,7 +105,7 @@ class Configs[T: BaseModel, V: BaseModel](SelfSustaining):
             BaseDocumentSignal._PROJECT_NAME = self.general.PROJECT_NAME
 
     def _setup_redis(self):
-        if not issubclass(self.service_cls, RedisSettings):
+        if not isinstance(self.general, RedisSettings):
             return
 
         handler = RedisHandler(self.general)
@@ -120,9 +120,12 @@ class Configs[T: BaseModel, V: BaseModel](SelfSustaining):
 
     def _load_settings_yaml(self):
         self.settings = load_settings(
-            new_class(
-                "_SettingsWithTenants",
-                (self.service_cls, self.tenant_cls),
+            cast(
+                type[T],
+                new_class(
+                    "_SettingsWithTenants",
+                    (self.service_cls, self.tenant_cls),
+                ),
             ),
         )
         # ^backward compatibility
@@ -157,10 +160,12 @@ class Configs[T: BaseModel, V: BaseModel](SelfSustaining):
         )
 
     def _auth(self) -> JWTAuth:
-        return JWTAuth(self.general)  # type: ignore[arg-type]
+        return JWTAuth(self.general)  # ty: ignore[invalid-argument-type]
 
     def _optional_auth(self) -> OptionalJWTAuth:
-        return OptionalJWTAuth(self.general)  # type: ignore[arg-type]
+        return OptionalJWTAuth(
+            self.general  # ty: ignore[invalid-argument-type]
+        )
 
     def __getitem__(self, tenant: str):  # farming keks
         return self.get(tenant)

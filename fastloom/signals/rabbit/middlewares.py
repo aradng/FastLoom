@@ -33,11 +33,11 @@ def message_body_to_str(message_body) -> str:
 class RabbitPayloadTelemetrySettingsProvider(RabbitTelemetrySettingsProvider):
     def get_publish_attrs_from_cmd(
         self,
-        kwargs: "RabbitPublishCommand",
+        cmd: "RabbitPublishCommand",
     ) -> dict[str, Any]:
-        ret = super().get_publish_attrs_from_cmd(kwargs)
+        ret = super().get_publish_attrs_from_cmd(cmd)
         try:
-            message_body_str = message_body_to_str(kwargs.body)
+            message_body_str = message_body_to_str(cmd.body)
         except ValueError:
             return ret
         return ret | {"messaging.message.body": message_body_str}
@@ -60,8 +60,8 @@ class RabbitPayloadTelemetryMiddleware(TelemetryMiddleware):
         include_messages_counters: bool = False,
     ) -> None:
         super().__init__(
-            settings_provider_factory=(
-                lambda _: RabbitPayloadTelemetrySettingsProvider()  # type: ignore
+            settings_provider_factory=(  # ty: ignore[invalid-argument-type]
+                lambda _: RabbitPayloadTelemetrySettingsProvider()
             ),
             tracer_provider=tracer_provider,
             meter_provider=meter_provider,

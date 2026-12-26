@@ -1,10 +1,11 @@
+import subprocess
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
 import pytest
 from fastapi import FastAPI, Query
 from fastapi.testclient import TestClient
-from mypy import api as mypy_api
 from pydantic import ValidationError
 
 from fastloom.db.schemas import BasePaginationQuery, PageLimit
@@ -106,17 +107,23 @@ def test_caps_type_check_as_int(tmp_path: Path) -> None:
         ") -> str:\n"
         "    return a + b + q.limit + q.skip + p.limit\n"
     )
-    config = tmp_path / "mypy.ini"
-    config.write_text("[mypy]\nstrict = True\nplugins = pydantic.mypy\n")
-    out, _, status = mypy_api.run(
+    result = subprocess.run(
         [
+            sys.executable,
+            "-m",
+            "ty",
+            "check",
+            "--python",
+            sys.prefix,
+            "--output-format",
+            "concise",
             str(source),
-            "--config-file",
-            str(config),
-            "--no-incremental",
-            "--follow-imports=silent",
-        ]
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    assert status == 1, out
-    assert out.count("error:") == 1, out
-    assert 'got "int", expected "str"' in out
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert out.count("error[") == 1, out
+    assert "expected `str`, found `int`" in out

@@ -16,8 +16,10 @@ from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.utils import exponential_backoff
 
 if TYPE_CHECKING:
-    from aio_pika.robust_channel import RobustChannel
-    from aio_pika.robust_connection import RobustConnection
+    from aio_pika.abc import (
+        AbstractRobustChannel,
+        AbstractRobustConnection,
+    )
     from faststream import ExceptionMiddleware
     from faststream.rabbit import (
         RabbitExchange,
@@ -64,8 +66,8 @@ class RabbitSubscriber(SelfSustaining):
     _max_delay: int
     _queue_prefix: str
 
-    _topology_connection: RobustConnection | None = None
-    _topology_channel: RobustChannel | None = None
+    _topology_connection: AbstractRobustConnection | None = None
+    _topology_channel: AbstractRobustChannel | None = None
     _topology_lock = asyncio.Lock()
 
     def __init__(
@@ -135,7 +137,7 @@ class RabbitSubscriber(SelfSustaining):
         return routing_key.replace("*", "__all__")
 
     @classmethod
-    async def _get_topology_channel(cls) -> RobustChannel:
+    async def _get_topology_channel(cls) -> AbstractRobustChannel:
         import aio_pika
 
         async with cls._topology_lock:
@@ -149,16 +151,13 @@ class RabbitSubscriber(SelfSustaining):
                 cls._topology_channel = None
                 logging.warning("new topology connection established")
 
-            if (
-                cls._topology_channel is None
-                or cls._topology_channel.is_closed
-            ):
-                cls._topology_channel = (
-                    await cls._topology_connection.channel()
-                )
+            channel = cls._topology_channel
+            if channel is None or channel.is_closed:
+                channel = await cls._topology_connection.channel()
+                cls._topology_channel = channel
                 logging.warning("new topology channel established")
 
-            return cls._topology_channel
+            return channel
 
     @classmethod
     async def _reset_topology_channel(cls) -> None:
@@ -192,7 +191,7 @@ class RabbitSubscriber(SelfSustaining):
             routing_key=name,
             durable=durable,
             auto_delete=auto_delete,
-            arguments=queue_arguments,
+            arguments=queue_arguments,  # ty: ignore[invalid-argument-type]
         )
 
     @classmethod

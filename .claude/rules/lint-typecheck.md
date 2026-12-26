@@ -1,5 +1,5 @@
 ---
-description: Ruff, mypy, pre-commit configuration and how to satisfy them
+description: Ruff, ty, pre-commit configuration and how to satisfy them
 ---
 
 # Lint, type-check, pre-commit
@@ -17,15 +17,12 @@ Ground rules so CI passes on the first try.
 - Notebooks (`*.ipynb`) are excluded from `lint`.
 - Run: `uv run ruff check .` and `uv run ruff format .`.
 
-## mypy
+## ty
 
-- Plugins: `pydantic.mypy`, `returns.contrib.mypy.returns_plugin`.
-- Pydantic config:
-  - `init_forbid_extra = true` — extra kwargs to model `__init__` are an error.
-  - `init_typed = false` — `__init__`'s synthesized signature doesn't require the field's exact declared type. Turned off because custom validator types (`Str[T]`, `HostPort`, `KafkaBootstrapServers`) accept a wider *input* type (e.g. plain `str`) than their declared field type, and `init_typed = true` doesn't distinguish that from a real mismatch.
-  - `warn_required_dynamic_aliases = true`.
-  - `RootModel` subclasses aren't fully covered by this setting either way — construct via `.model_validate(v)` instead of `Cls(v)` when `v` isn't already the declared root shape (see `fastloom.types.HostPort`).
-- Run: `uv run mypy fastloom`.
+- Native Pydantic v2 support (no mypy plugins).
+- Configured in `[tool.ty]` in `pyproject.toml` (`sandbox` excluded).
+- `RootModel` subclasses: construct via `.model_validate(v)` instead of `Cls(v)` when `v` isn't already the declared root shape (see `fastloom.types.HostPort`).
+- Run: `uv run ty check`.
 
 ## prek
 
@@ -38,7 +35,7 @@ uv run prek run --all-files --show-diff-on-failure
 Hooks (in `.pre-commit-config.yaml`):
 
 1. `trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `check-added-large-files`.
-2. `mypy` — with bundled `mypy-extensions`, `typing-extensions`, `pydantic`, `returns`, `types-pyyaml`.
+2. `ty` (`astral-sh/ty-pre-commit`, invoked via `uv check --all-extras`).
 3. `ruff` (check, `--fix`) and `ruff-format`.
 4. `uv-lock` — runs on `pyproject.toml` changes.
 
@@ -51,7 +48,7 @@ If a hook fails: fix the underlying issue, re-stage, and create a **new** commit
 - `B008` (function call in default arg): use `Field(default_factory=...)` for pydantic, `lambda` for callables.
 - `UP*` (pyupgrade): apply `--fix`; don't manually edit if `ruff --fix` will do it.
 - `SIM*` (flake8-simplify): often legitimate; review the suggestion before silencing.
-- mypy `[misc]` on `Configs[X].general`: the library uses `# type: ignore[misc]` on these lines — acceptable, mypy can't follow PEP 695 generic + metaclass forwarding here.
+- `Configs.self.general`: prefer `Configs.self.general` (with `isinstance` narrowing) over `Configs[X].general` inside the library so `ty` checks without ignores.
 
 ## Hooks: never skip
 

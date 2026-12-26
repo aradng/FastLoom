@@ -3,7 +3,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -64,37 +64,23 @@ def get_tenant_cls() -> SettingsCls:
 
 def setup_brokers() -> None:
     from fastloom.extras import AIO_PIKA_INSTALLED, CONFLUENT_KAFKA_INSTALLED
-    from fastloom.launcher.settings import LauncherSettings
     from fastloom.monitoring import instrument_brokers
-    from fastloom.observability.settings import ObservabilitySettings
     from fastloom.signals.kafka.depends import KafkaSubscriber
-    from fastloom.signals.kafka.settings import (
-        KafkaSettings,
-        KafkaSubscriptable,
-    )
-    from fastloom.signals.rabbit.depends import (
-        RabbitSubscriber,
-        RabbitSubscriptable,
-    )
+    from fastloom.signals.kafka.settings import KafkaSettings
+    from fastloom.signals.rabbit.depends import RabbitSubscriber
     from fastloom.signals.rabbit.settings import RabbitmqSettings
-    from fastloom.tenant.settings import ConfigAlias as Configs
+    from fastloom.tenant.settings import Configs
 
-    instrument_brokers(Configs[ObservabilitySettings].general)  # type: ignore[misc]
-    if isinstance(
-        Configs[RabbitSubscriptable].general,  # type: ignore[misc]
-        RabbitmqSettings,
-    ):
-        RabbitSubscriber(Configs[RabbitSubscriptable].general)  # type: ignore[misc]
+    general = Configs.self.general
+    instrument_brokers(general)
+    if isinstance(general, RabbitmqSettings):
+        RabbitSubscriber(general)
     elif AIO_PIKA_INSTALLED:
         logging.warning("Settings Does Not Inherit from RabbitmqSettings")
-    if isinstance(
-        Configs[KafkaSubscriptable].general,  # type: ignore[misc]
-        KafkaSettings,
-    ):
-        debug = Configs[LauncherSettings].general.DEBUG  # type: ignore[misc]
+    if isinstance(general, KafkaSettings):
         KafkaSubscriber(
-            Configs[KafkaSubscriptable].general,  # type: ignore[misc]
-            allow_auto_create_topics=debug,
+            general,
+            allow_auto_create_topics=general.DEBUG,
         )
     elif CONFLUENT_KAFKA_INSTALLED:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
@@ -104,8 +90,7 @@ def reload_app():
     import inspect
     from pathlib import Path
 
-    from fastloom.launcher.settings import LauncherSettings
-    from fastloom.tenant.settings import ConfigAlias as Configs
+    from fastloom.tenant.settings import Configs
 
     Path(
         next(
@@ -115,7 +100,7 @@ def reload_app():
             )
         ).filename
     ).touch()
-    if not Configs[LauncherSettings].general.DEBUG:
+    if not Configs.self.general.DEBUG:
         os.kill(os.getppid(), signal.SIGHUP)
 
 
@@ -156,7 +141,7 @@ def combine_lifespans[AppT](
     """  # noqa: E501
 
     @asynccontextmanager
-    async def combined(app: AppT) -> AsyncIterator[dict[str, Any]]:
+    async def combined(app: AppT) -> AsyncGenerator[dict[str, Any]]:
         merged: dict[str, Any] = {}
         async with AsyncExitStack() as stack:
             for ls in lifespans:

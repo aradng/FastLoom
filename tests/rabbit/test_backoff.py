@@ -38,7 +38,7 @@ def subscriber(monkeypatch):
     )
     sub = RabbitSubscriber(settings, base_delay=1, max_delay=8)
     monkeypatch.setattr(sub.router.broker, "publish", fake_publish)
-    sub.published = published  # type: ignore[attr-defined]
+    sub.published = published  # ty: ignore[missing-attribute]
     yield sub
     RabbitSubscriber.unbind()
 

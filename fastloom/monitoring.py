@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, MutableMapping, Sequence
 from enum import Enum, member
 from os import getenv
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import jwt
 import logfire
@@ -36,12 +36,11 @@ from fastloom.tenant.protocols import TenantMonitoringSchema
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from sentry_sdk.types import Event, Hint
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 
-def drop_mcp_client_errors(
-    event: dict[str, Any], hint: dict[str, Any]
-) -> dict[str, Any] | None:
+def drop_mcp_client_errors(event: Event, hint: Hint) -> Event | None:
     if event.get("logger") != "fastmcp.server.server":
         return event
     exc_info = hint.get("exc_info")
@@ -50,7 +49,9 @@ def drop_mcp_client_errors(
 
     from httpx2 import HTTPStatusError
 
-    logged: BaseException = exc_info[1]
+    logged = exc_info[1]
+    if logged is None:
+        return event
     for exc in (logged, logged.__cause__):
         if isinstance(exc, HTTPStatusError):
             code = exc.response.status_code
@@ -275,10 +276,20 @@ class Instruments(Enum):
     PYDANTIC_AI = member(instrument_pydantic_ai)
     OPENAI = member(instrument_openai)
 
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return cast(Callable[..., Any], self.value)(*args, **kwargs)
+
+
+type Instrument = (
+    Instruments
+    | Callable[..., Any]
+    | tuple[Instruments | Callable[..., Any], Sequence[Any]]
+)
+
 
 def instrument_otel(
     settings: TenantMonitoringSchema,
-    only: Sequence[Instruments] = (),
+    only: Sequence[Instrument] = (),
     sampling: logfire.SamplingOptions | None = None,
 ):
     logfire.configure(
@@ -297,16 +308,12 @@ def instrument_otel(
 
     instrument_logging(settings)
     for item in only:
-        instrument: Instruments
         args: Sequence[Any] | None = None
-        if isinstance(item, Sequence):
-            instrument, args = item
+        if isinstance(item, tuple):
+            target, args = item
         else:
-            instrument = item
-        func: Callable = (
-            instrument if callable(instrument) else instrument.value
-        )
-        func(*args) if args is not None else func()
+            target = item
+        target(*args) if args is not None else target()
 
 
 def infer_broker_instruments(settings: BaseModel) -> list[Instruments]:
@@ -333,7 +340,7 @@ def instrument_brokers(settings: ObservabilitySettings) -> None:
     if not settings.OTEL_ENABLED:
         return
     for instrument in infer_broker_instruments(settings):
-        instrument()  # type: ignore[operator]
+        instrument()
 
 
 def setup_otel_config(settings: ObservabilitySettings):
@@ -349,7 +356,7 @@ class InitMonitoring:
     def __init__(
         self,
         settings: ObservabilitySettings,
-        instruments: Sequence[Instruments] = (),
+        instruments: Sequence[Instrument] = (),
         otel_sampling: logfire.SamplingOptions | None = None,
     ):
         self.settings = settings
@@ -364,7 +371,7 @@ class InitMonitoring:
         if int(self.settings.OTEL_ENABLED):
             instrument_otel(
                 self.settings,
-                only=self.instruments + infer_instruments(self.settings),
+                only=[*self.instruments, *infer_instruments(self.settings)],
                 sampling=self.otel_sampling,
             )
 

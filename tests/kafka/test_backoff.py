@@ -37,7 +37,7 @@ def subscriber(monkeypatch):
         ENVIRONMENT="test", PROJECT_NAME="p", KAFKA_URI="localhost:1"
     )
     sub = KafkaSubscriber(settings, base_delay=1, max_delay=8)
-    sub.slept = slept  # type: ignore[attr-defined]
+    sub.slept = slept  # ty: ignore[missing-attribute]
     yield sub
     KafkaSubscriber.unbind()
 

@@ -37,9 +37,11 @@ class EndpointFilter(logging.Filter):
         self.excluded_endpoints = excluded_endpoints
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not record.args or len(record.args) < 3:
+        if not isinstance(record.args, tuple) or len(record.args) < 3:
             return True
-        endpoint: str = record.args[2]  # type: ignore[assignment, index]
+        endpoint = record.args[2]
+        if not isinstance(endpoint, str):
+            return True
         return not any(
             re.match(exp, endpoint) for exp in self.excluded_endpoints
         )

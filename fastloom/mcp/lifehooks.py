@@ -10,8 +10,7 @@ from fastloom.cache.lifehooks import RedisHandler
 from fastloom.constants import MCP_PATH
 from fastloom.extras import AREDIS_OM_INSTALLED, FASTMCP_INSTALLED
 from fastloom.mcp.auth import get_mcp_client
-from fastloom.mcp.settings import MCPSettings
-from fastloom.tenant.settings import ConfigAlias as Configs
+from fastloom.tenant.settings import Configs
 
 if TYPE_CHECKING or (AREDIS_OM_INSTALLED and FASTMCP_INSTALLED):
     from key_value.aio.stores.redis import RedisStore
@@ -23,7 +22,7 @@ def _mcp_session_state_store():
     if (
         not AREDIS_OM_INSTALLED
         or not FASTMCP_INSTALLED
-        or not Configs[MCPSettings].general.MCP_SESSION_STORE_ENABLED
+        or not Configs.self.general.MCP_SESSION_STORE_ENABLED
     ):
         return None
 
@@ -40,7 +39,7 @@ def get_mcp():
     from fastmcp import FastMCP
 
     return FastMCP(
-        Configs[MCPSettings].general.PROJECT_NAME,
+        Configs.self.general.PROJECT_NAME,
         session_state_store=_mcp_session_state_store(),
     )
 
@@ -75,7 +74,7 @@ def mcp_register_app(app: FastAPI):
 
 @asynccontextmanager
 async def mcp_lifespan(app: FastAPI):
-    if Configs[MCPSettings].general.MCP_OPENAPI:  # type: ignore[misc]
+    if Configs.self.general.MCP_OPENAPI:
         mcp_register_app(app)
 
     async with get_mcp_asgi().lifespan(app):

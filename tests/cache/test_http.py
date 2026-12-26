@@ -43,7 +43,7 @@ def test_setup_http_cache_wires_middleware_pool_url_and_project_prefix(
     monkeypatch,
 ):
     configs = MagicMock()
-    configs.__getitem__.return_value.general.PROJECT_NAME = "my_service"
+    configs.self.general.PROJECT_NAME = "my_service"
     monkeypatch.setattr(http, "Configs", configs)
 
     app = FastAPI()
@@ -62,7 +62,7 @@ def test_setup_http_cache_enables_otel_when_observability_enabled(
     monkeypatch,
 ):
     configs = MagicMock()
-    configs.__getitem__.return_value.general = ObservabilitySettings(
+    configs.self.general = ObservabilitySettings(
         ENVIRONMENT="test", PROJECT_NAME="my_service", OTEL_ENABLED=1
     )
     monkeypatch.setattr(http, "Configs", configs)

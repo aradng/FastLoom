@@ -58,7 +58,7 @@ class _AllSignalsDoc(SignalsAll):
 class _CustomSettingsSignalDoc(SignalsAll):
     name: str
 
-    class Settings:
+    class Settings:  # ty: ignore[incompatible-attribute-override]
         name = "custom_signals"
 
 
@@ -114,7 +114,9 @@ def test_signal_document_registers_underscore_after_event_hooks(
         actions = ActionRegistry.get_action_list(
             model, event, ActionDirections.AFTER
         )
-        assert expected_hook in [action.__name__ for action in actions]
+        assert expected_hook in [
+            getattr(action, "__name__", None) for action in actions
+        ]
     finally:
         ActionRegistry.clean_actions(model)
 
@@ -147,7 +149,9 @@ def test_created_updated_at_registers_before_event_hook(
         actions = ActionRegistry.get_action_list(
             _TimestampedDoc, event, ActionDirections.BEFORE
         )
-        assert "update_updated_at" in [action.__name__ for action in actions]
+        assert "update_updated_at" in [
+            getattr(action, "__name__", None) for action in actions
+        ]
     finally:
         ActionRegistry.clean_actions(_TimestampedDoc)
 
@@ -295,8 +299,8 @@ def test_mongo_modules_importable_without_beanie_or_pymongo(
     for name in list(sys.modules):
         if name.startswith(prefixes):
             del sys.modules[name]
-    sys.modules["beanie"] = None  # type: ignore[assignment]
-    sys.modules["pymongo"] = None  # type: ignore[assignment]
+    sys.modules["beanie"] = None  # ty: ignore[invalid-assignment]
+    sys.modules["pymongo"] = None  # ty: ignore[invalid-assignment]
     try:
         importlib.import_module(module_name)
     finally:

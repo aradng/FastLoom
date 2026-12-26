@@ -22,7 +22,7 @@ uv run prek run --all-files --show-diff-on-failure
 # Individual tools
 uv run ruff check .
 uv run ruff format .
-uv run mypy fastloom
+uv run ty check
 
 # Tests (pytest with asyncio + xdist + testcontainers)
 uv run pytest                       # full suite
@@ -97,7 +97,7 @@ When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an ex
 ## Conventions
 
 - **Ruff:** `line-length = 79`, double-quoted strings, magic trailing commas preserved. Selected rule families: `E,W,F,C90,UP,B,SIM,INT,I,FAST`. `F401` is never auto-fixed (unused imports are flagged but not removed). `__init__.py` ignores `F` and `E402`; `tests/`, `docs/`, `tools/` ignore `E402`.
-- **mypy:** strict pydantic + returns plugins; `init_forbid_extra = true`, `init_typed = true`, `warn_required_dynamic_aliases = true`.
+- **ty:** Astral's type checker (`uv run ty check`, configured under `[tool.ty]` in `pyproject.toml`), with native Pydantic v2 support and no mypy plugins.
 - **Pydantic v2 only.** Use `model_validate`, `model_dump`, `Field(default_factory=…)`. Many helpers (`create_optional_model`, `optional_fieldinfo`) live in `fastloom/meta.py`.
 - **Settings classes use SCREAMING_SNAKE_CASE field names** (`MONGO_URI`, `RABBIT_URI`, `API_PREFIX`), since they double as env-var names — see `fastloom/settings/utils.py` (`pydantic_env_or_default`, `get_env_or_err`).
 - **Generic singletons:** anything class-level-singleton uses `SelfSustaining` from `fastloom/meta.py`. Access via `Cls.self` or `Cls.<attr>` directly (the metaclass forwards).

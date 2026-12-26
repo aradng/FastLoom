@@ -22,7 +22,7 @@ def _file_to_path(
         return None
 
     if isinstance(file, str):
-        return RequiredMediaPath(file)
+        return Path(file)
 
     if isinstance(file, Path):
         return file
@@ -90,17 +90,23 @@ class BaseFile(Filename, FileContentData):
 
 
 class UnmatchedFile(BaseFile):
-    path: NoneField = None
-    content_type: NoneField = None
-    content_length: NoneField = None
-    matched: Literal[False] = False
+    path: NoneField = None  # ty: ignore[incompatible-mutable-override]
+    content_type: NoneField = None  # ty: ignore[incompatible-mutable-override]
+    content_length: NoneField = (  # ty: ignore[incompatible-mutable-override]
+        None
+    )
+    matched: Literal[False] = False  # ty: ignore[incompatible-mutable-override]
 
 
 class MatchedFile(BaseFile):
-    path: RequiredMediaPath = Field(default_factory=Path)
-    content_type: str = Field(default_factory=str)
-    content_length: int = -1
-    matched: Literal[True] = True
+    path: RequiredMediaPath = Field(  # ty: ignore[incompatible-mutable-override]
+        default_factory=Path
+    )
+    content_type: str = Field(  # ty: ignore[incompatible-mutable-override]
+        default_factory=str
+    )
+    content_length: int = -1  # ty: ignore[incompatible-mutable-override]
+    matched: Literal[True] = True  # ty: ignore[incompatible-mutable-override]
 
 
 FileField = Annotated[
