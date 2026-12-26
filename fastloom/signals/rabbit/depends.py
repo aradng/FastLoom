@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from opentelemetry import trace
 
 from fastloom.constants import RABBIT_SCHEMA_URL
-from fastloom.meta import BoundAttr, BoundSingleton
+from fastloom.meta import BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.signals.rabbit.middlewares import (
     RabbitPayloadTelemetryMiddleware,
@@ -58,17 +58,17 @@ class RabbitSubscriptable(MonitoringSettings, RabbitmqSettings): ...
 class RabbitSubscriber(BoundSingleton):
     """A class to encapsulate the common logic for RabbitMQ subscribers"""
 
-    router: BoundAttr[RabbitRouter] = BoundAttr()
-    exchange: BoundAttr[RabbitExchange] = BoundAttr()
-    exc_middleware: BoundAttr[ExceptionMiddleware] = BoundAttr()
-    _settings: BoundAttr[RabbitSubscriptable] = BoundAttr()
-    _base_delay: BoundAttr[int] = BoundAttr()
-    _max_delay: BoundAttr[int] = BoundAttr()
-    _queue_prefix: BoundAttr[str] = BoundAttr()
+    router: RabbitRouter
+    exchange: RabbitExchange
+    exc_middleware: ExceptionMiddleware
+    _settings: RabbitSubscriptable
+    _base_delay: int
+    _max_delay: int
+    _queue_prefix: str
 
-    _topology_connection: AbstractRobustConnection | None = None
-    _topology_channel: AbstractRobustChannel | None = None
-    _topology_lock = asyncio.Lock()
+    _topology_connection: ClassVar[AbstractRobustConnection | None] = None
+    _topology_channel: ClassVar[AbstractRobustChannel | None] = None
+    _topology_lock: ClassVar[asyncio.Lock] = asyncio.Lock()
 
     def __init__(
         self,

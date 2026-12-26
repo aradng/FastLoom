@@ -5,7 +5,7 @@ paths: ["**/*.py"]
 
 # Configs and SelfSustaining
 
-These two concepts are paired — `Configs`, `RedisHandler`, `KafkaSubscriber`, and `RabbitSubscriber` all inherit metaclass-free `BoundSingleton` (`fastloom/meta.py`) with `BoundAttr` descriptors (and `Configs.handle(Settings, TenantSettings)` returns a lazy instance handle with plain `@property` accessors). `SelfSustaining` remains exported only for backwards compatibility with downstream subclasses. Full human-facing explanation lives in `docs/conventions.md`; the rules below are what to follow when writing or reviewing code.
+These two concepts are paired — `Configs`, `RedisHandler`, `KafkaSubscriber`, and `RabbitSubscriber` all inherit metaclass-free `BoundSingleton` (`fastloom/meta.py`), which auto-wraps annotated attributes in `BoundAttr` descriptors via `__init_subclass__` (explicit `BoundAttr` is only needed on generic `TypeVar` fields accessed through a class, and `ClassVar` fields are left untouched). `Configs.handle(Settings, TenantSettings)` returns an unbound `Configs` instance whose descriptors delegate to the bound singleton once initialized. `SelfSustaining` remains exported and `@deprecated` only for backwards compatibility with downstream subclasses. Full human-facing explanation lives in `docs/conventions.md`; the rules below are what to follow when writing or reviewing code.
 
 ## Reading settings
 

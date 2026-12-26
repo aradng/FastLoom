@@ -1,12 +1,18 @@
+from __future__ import annotations
+
 import inspect
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Self, cast
+from typing import Any, ClassVar, Self, cast, get_origin
 
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
 from typing_extensions import deprecated
+
+if sys.version_info >= (3, 14):
+    from annotationlib import Format, get_annotations
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +21,22 @@ class Token[T]:
 
 
 _MISSING = object()
+
+
+def _own_annotations(cls: type) -> dict[str, Any]:
+    if sys.version_info >= (3, 14):
+        return get_annotations(cls, format=Format.STRING)
+    return cls.__dict__.get("__annotations__", {})
+
+
+def _is_classvar(annotation: Any) -> bool:
+    if isinstance(annotation, str):
+        stripped = annotation.strip()
+        return stripped in {
+            "ClassVar",
+            "typing.ClassVar",
+        } or stripped.startswith(("ClassVar[", "typing.ClassVar["))
+    return annotation is ClassVar or get_origin(annotation) is ClassVar
 
 
 class BoundAttr[A]:
@@ -44,7 +66,7 @@ class BoundAttr[A]:
 
 
 class BoundSelf:
-    def __get__[C: "BoundSingleton"](
+    def __get__[C: BoundSingleton](
         self, instance: C | None, owner: type[C]
     ) -> C:
         return cast(C, owner._require_bound())
@@ -57,6 +79,15 @@ class BoundSingleton:
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         cls._self = None
+        for name, annotation in _own_annotations(cls).items():
+            if _is_classvar(annotation):
+                continue
+            existing = cls.__dict__.get(name, _MISSING)
+            if existing is not _MISSING and hasattr(existing, "__get__"):
+                continue
+            descriptor = BoundAttr(existing)
+            descriptor.__set_name__(cls, name)
+            setattr(cls, name, descriptor)
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         type(self).bind(self)

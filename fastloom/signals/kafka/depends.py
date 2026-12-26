@@ -15,7 +15,7 @@ from typing import (
 )
 
 from fastloom.constants import KAFKA_SCHEMA_URL
-from fastloom.meta import BoundAttr, BoundSingleton
+from fastloom.meta import BoundSingleton
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.utils import exponential_backoff
@@ -253,7 +253,7 @@ class _RetryState(NamedTuple):
 class KafkaSubscriber(BoundSingleton):
     """Owns the shared FastStream KafkaRouter singleton."""
 
-    router: BoundAttr[KafkaRouter] = BoundAttr()
+    router: KafkaRouter
     _base_delay: int
     _max_delay: int
     _exceptions: tuple[type[Exception], ...]

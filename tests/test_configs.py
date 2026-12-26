@@ -1,11 +1,13 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from pydantic import BaseModel
 
 from fastloom.cache.lifehooks import RedisHandler
+from fastloom.meta import BoundSingleton
 from fastloom.settings.base import FastAPISettings
 from fastloom.settings.general import BaseGeneralSettings
 from fastloom.signals.kafka.depends import KafkaSubscriber
@@ -42,6 +44,28 @@ def test_redis_handler_enabled_defaults_false_when_unbound() -> None:
     assert RedisHandler.enabled is False
     with pytest.raises(AttributeError, match="not bound"):
         _ = RedisHandler.redis
+
+
+def test_bound_singleton_auto_wraps_annotations() -> None:
+    class AutoService(BoundSingleton):
+        enabled: bool = False
+        url: str
+        shared: ClassVar[int] = 7
+
+        def __init__(self, url: str) -> None:
+            super().__init__()
+            self.enabled = True
+            self.url = url
+
+    assert AutoService.enabled is False
+    assert AutoService.shared == 7
+    with pytest.raises(AttributeError, match="not bound"):
+        _ = AutoService.url
+
+    AutoService("redis://local")
+    assert AutoService.enabled is True
+    assert AutoService.url == "redis://local"
+    assert AutoService.shared == 7
 
 
 def test_handle_is_lazy_and_reads_bound_singleton() -> None:

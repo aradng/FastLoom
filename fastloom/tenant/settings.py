@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import MutableMapping
 from contextlib import suppress
 from types import new_class
@@ -77,10 +79,10 @@ class Configs(BoundSingleton, Generic[T, V]):
     general: BoundAttr[T] = BoundAttr()
     from_: BoundAttr[TenantDependancySelector[T]] = BoundAttr()
     settings_from: BoundAttr[GetSettingsFrom[V]] = BoundAttr()
-    auth: BoundAttr[JWTAuth] = BoundAttr()
-    optional_auth: BoundAttr[OptionalJWTAuth] = BoundAttr()
-    documents_enabled: BoundAttr[bool] = BoundAttr(False)
-    cache_enabled: BoundAttr[bool] = BoundAttr(False)
+    auth: JWTAuth
+    optional_auth: OptionalJWTAuth
+    documents_enabled: bool = False
+    cache_enabled: bool = False
     service_cls: BoundAttr[type[T]] = BoundAttr()
     tenant_cls: BoundAttr[type[V]] = BoundAttr()
     tenant_schema: BoundAttr[SettingCacheSchema[V]] = BoundAttr()
@@ -89,19 +91,21 @@ class Configs(BoundSingleton, Generic[T, V]):
     @classmethod
     def handle[S: BaseModel](
         cls, service_cls: type[S]
-    ) -> "Configs[S, BaseModel]": ...
+    ) -> Configs[S, BaseModel]: ...
 
     @overload
     @classmethod
     def handle[S: BaseModel, U: BaseModel](
         cls, service_cls: type[S], tenant_cls: type[U]
-    ) -> "Configs[S, U]": ...
+    ) -> Configs[S, U]: ...
 
     @classmethod
     def handle(
-        cls, service_cls: type[Any], tenant_cls: type[Any] = BaseModel
-    ) -> "Configs[Any, Any]":
-        handle = cls.__new__(cls)
+        cls,
+        service_cls: type[BaseModel],
+        tenant_cls: type[BaseModel] = BaseModel,
+    ) -> Configs[Any, Any]:
+        handle = cast(Configs[Any, Any], cls.__new__(cls))
         handle.service_cls = service_cls
         handle.tenant_cls = tenant_cls
         return handle
@@ -110,7 +114,7 @@ class Configs(BoundSingleton, Generic[T, V]):
         self,
         service_cls: type[T] | None = None,
         tenant_cls: type[V] | None = None,
-    ) -> "Configs[T, V]":
+    ) -> Configs[T, V]:
         return Configs(
             service_cls if service_cls is not None else self.service_cls,
             tenant_cls if tenant_cls is not None else self.tenant_cls,
