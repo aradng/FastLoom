@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Self, cast
 
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
+from typing_extensions import deprecated
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +106,7 @@ class SelfSustainingMeta(type):
         return setattr(instance, name, value)
 
 
+@deprecated("Use BoundSingleton and BoundAttr instead.")
 class SelfSustaining(metaclass=SelfSustainingMeta):
     def __init__(self, *args, **kwargs):
         type(self).bind(self)  # store the singleton
