@@ -15,7 +15,7 @@ from typing import (
 )
 
 from fastloom.constants import KAFKA_SCHEMA_URL
-from fastloom.meta import SelfSustaining
+from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.utils import exponential_backoff
@@ -250,14 +250,14 @@ class _RetryState(NamedTuple):
     attempt: int
 
 
-class KafkaSubscriber(SelfSustaining):
+class KafkaSubscriber(BoundSingleton):
     """Owns the shared FastStream KafkaRouter singleton."""
 
-    router: KafkaRouter
-    _base_delay: int
-    _max_delay: int
-    _exceptions: tuple[type[Exception], ...]
-    _retry_state: dict[tuple[str, int], _RetryState]
+    router: BoundAttr[KafkaRouter] = BoundAttr()
+    _base_delay: BoundAttr[int] = BoundAttr()
+    _max_delay: BoundAttr[int] = BoundAttr()
+    _exceptions: BoundAttr[tuple[type[Exception], ...]] = BoundAttr()
+    _retry_state: BoundAttr[dict[tuple[str, int], _RetryState]] = BoundAttr()
 
     def __init__(
         self,

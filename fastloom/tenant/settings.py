@@ -5,7 +5,6 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
-    ClassVar,
     Generic,
     cast,
     overload,
@@ -39,7 +38,7 @@ else:
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
-from fastloom.meta import Token
+from fastloom.meta import BoundAttr, BoundSingleton, Token
 from fastloom.settings.base import MonitoringSettings
 from fastloom.tenant.depends import (
     BaseGetFrom,
@@ -71,41 +70,6 @@ class GetSettingsFrom[V: BaseModel](BaseGetFrom):
 
 T = TypeVar("T", bound=BaseModel)
 V = TypeVar("V", bound=BaseModel, default=BaseModel)
-
-_MISSING = object()
-
-
-class _BoundAttr[A]:
-    name: str
-    default: Any
-
-    def __init__(self, default: Any = _MISSING) -> None:
-        self.default = default
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        self.name = name
-
-    def __get__(self, instance: Any, owner: Any) -> A:
-        target = instance if instance is not None else owner._require_bound()
-        if self.name in target.__dict__:
-            return target.__dict__[self.name]
-        if self.default is not _MISSING:
-            return self.default
-        raise AttributeError(self.name)
-
-    def __set__(self, instance: Any, value: A) -> None:
-        instance.__dict__[self.name] = value
-
-
-class _ConfigsSelf:
-    def __get__[C: "Configs[Any, Any]"](
-        self, instance: C | None, owner: type[C]
-    ) -> C:
-        return (
-            instance
-            if instance is not None
-            else cast(C, owner._require_bound())
-        )
 
 
 class ConfigsHandle(Generic[T, V]):
@@ -191,45 +155,18 @@ class ConfigsHandle(Generic[T, V]):
         Configs.reset(token)
 
 
-class Configs(Generic[T, V]):
-    _self: ClassVar["Configs[Any, Any] | None"] = None
-
-    self: _ConfigsSelf = _ConfigsSelf()
-    settings: _BoundAttr[MutableMapping[str, T]] = _BoundAttr()
-    general: _BoundAttr[T] = _BoundAttr()
-    from_: _BoundAttr[TenantDependancySelector[T]] = _BoundAttr()
-    settings_from: _BoundAttr[GetSettingsFrom[V]] = _BoundAttr()
-    auth: _BoundAttr[JWTAuth] = _BoundAttr()
-    optional_auth: _BoundAttr[OptionalJWTAuth] = _BoundAttr()
-    documents_enabled: _BoundAttr[bool] = _BoundAttr(False)
-    cache_enabled: _BoundAttr[bool] = _BoundAttr(False)
-    service_cls: _BoundAttr[type[T]] = _BoundAttr()
-    tenant_cls: _BoundAttr[type[V]] = _BoundAttr()
-    tenant_schema: _BoundAttr[SettingCacheSchema[V]] = _BoundAttr()
-
-    @classmethod
-    def _require_bound(cls) -> "Configs[Any, Any]":
-        if cls._self is None:
-            raise AttributeError(f"{cls.__name__} is not bound")
-        return cls._self
-
-    @classmethod
-    def bind(
-        cls, instance: "Configs[Any, Any]"
-    ) -> Token["Configs[Any, Any] | None"]:
-        token = Token(cls._self)
-        cls._self = instance
-        return token
-
-    @classmethod
-    def unbind(cls) -> Token["Configs[Any, Any] | None"]:
-        token = Token(cls._self)
-        cls._self = None
-        return token
-
-    @classmethod
-    def reset(cls, token: Token["Configs[Any, Any] | None"]) -> None:
-        cls._self = token.previous
+class Configs(BoundSingleton, Generic[T, V]):
+    settings: BoundAttr[MutableMapping[str, T]] = BoundAttr()
+    general: BoundAttr[T] = BoundAttr()
+    from_: BoundAttr[TenantDependancySelector[T]] = BoundAttr()
+    settings_from: BoundAttr[GetSettingsFrom[V]] = BoundAttr()
+    auth: BoundAttr[JWTAuth] = BoundAttr()
+    optional_auth: BoundAttr[OptionalJWTAuth] = BoundAttr()
+    documents_enabled: BoundAttr[bool] = BoundAttr(False)
+    cache_enabled: BoundAttr[bool] = BoundAttr(False)
+    service_cls: BoundAttr[type[T]] = BoundAttr()
+    tenant_cls: BoundAttr[type[V]] = BoundAttr()
+    tenant_schema: BoundAttr[SettingCacheSchema[V]] = BoundAttr()
 
     @overload
     @classmethod
@@ -256,7 +193,7 @@ class Configs(Generic[T, V]):
     ) -> None:
         if type(self)._self is not None:
             return
-        type(self).bind(self)
+        super().__init__()
         self.documents_enabled = False
         self.cache_enabled = False
         self.tenant_cls = tenant_cls

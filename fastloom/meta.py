@@ -2,7 +2,7 @@ import inspect
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, ClassVar, Self, cast
 
 from pydantic import BaseModel, create_model
 from pydantic.fields import FieldInfo
@@ -11,6 +11,80 @@ from pydantic.fields import FieldInfo
 @dataclass(frozen=True, slots=True)
 class Token[T]:
     previous: T
+
+
+_MISSING = object()
+
+
+class BoundAttr[A]:
+    name: str
+    default: Any
+
+    def __init__(self, default: Any = _MISSING) -> None:
+        self.default = default
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    def __get__(self, instance: Any, owner: Any) -> A:
+        target = instance if instance is not None else owner._self
+        if target is None:
+            if self.default is not _MISSING:
+                return self.default
+            raise AttributeError(f"{owner.__name__} is not bound")
+        if self.name in target.__dict__:
+            return target.__dict__[self.name]
+        if self.default is not _MISSING:
+            return self.default
+        raise AttributeError(self.name)
+
+    def __set__(self, instance: Any, value: A) -> None:
+        instance.__dict__[self.name] = value
+
+
+class BoundSelf:
+    def __get__[C: "BoundSingleton"](
+        self, instance: C | None, owner: type[C]
+    ) -> C:
+        return (
+            instance
+            if instance is not None
+            else cast(C, owner._require_bound())
+        )
+
+
+class BoundSingleton:
+    _self: ClassVar[Any] = None
+    self: BoundSelf = BoundSelf()
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        cls._self = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        type(self).bind(self)
+
+    @classmethod
+    def _require_bound(cls) -> Any:
+        if cls._self is None:
+            raise AttributeError(f"{cls.__name__} is not bound")
+        return cls._self
+
+    @classmethod
+    def bind(cls, instance: Self) -> Token[Self | None]:
+        token = Token(cls._self)
+        cls._self = instance
+        return token
+
+    @classmethod
+    def unbind(cls) -> Token[Self | None]:
+        token = Token(cls._self)
+        cls._self = None
+        return token
+
+    @classmethod
+    def reset(cls, token: Token[Self | None]) -> None:
+        cls._self = token.previous
 
 
 class SelfSustainingMeta(type):

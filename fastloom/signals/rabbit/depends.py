@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from opentelemetry import trace
 
 from fastloom.constants import RABBIT_SCHEMA_URL
-from fastloom.meta import SelfSustaining
+from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.signals.rabbit.middlewares import (
     RabbitPayloadTelemetryMiddleware,
@@ -55,16 +55,16 @@ def get_rabbit_router(settings: RabbitmqSettings) -> RabbitRouter:
 class RabbitSubscriptable(MonitoringSettings, RabbitmqSettings): ...
 
 
-class RabbitSubscriber(SelfSustaining):
+class RabbitSubscriber(BoundSingleton):
     """A class to encapsulate the common logic for RabbitMQ subscribers"""
 
-    router: RabbitRouter
-    exchange: RabbitExchange
-    exc_middleware: ExceptionMiddleware
-    _settings: RabbitSubscriptable
-    _base_delay: int
-    _max_delay: int
-    _queue_prefix: str
+    router: BoundAttr[RabbitRouter] = BoundAttr()
+    exchange: BoundAttr[RabbitExchange] = BoundAttr()
+    exc_middleware: BoundAttr[ExceptionMiddleware] = BoundAttr()
+    _settings: BoundAttr[RabbitSubscriptable] = BoundAttr()
+    _base_delay: BoundAttr[int] = BoundAttr()
+    _max_delay: BoundAttr[int] = BoundAttr()
+    _queue_prefix: BoundAttr[str] = BoundAttr()
 
     _topology_connection: AbstractRobustConnection | None = None
     _topology_channel: AbstractRobustChannel | None = None

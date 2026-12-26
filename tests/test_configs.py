@@ -5,8 +5,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from fastloom.cache.lifehooks import RedisHandler
 from fastloom.settings.base import FastAPISettings
 from fastloom.settings.general import BaseGeneralSettings
+from fastloom.signals.kafka.depends import KafkaSubscriber
+from fastloom.signals.rabbit.depends import RabbitSubscriber
 from fastloom.tenant.settings import Configs, ConfigsHandle
 from fastloom.test.fixtures.settings import override_fields, patched_settings
 
@@ -29,8 +32,16 @@ def _clean_configs():
         Configs.unbind()
 
 
-def test_configs_uses_no_custom_metaclass() -> None:
-    assert type(Configs) is type
+def test_singletons_use_no_custom_metaclass() -> None:
+    for cls in (Configs, RedisHandler, KafkaSubscriber, RabbitSubscriber):
+        assert type(cls) is type
+
+
+def test_redis_handler_enabled_defaults_false_when_unbound() -> None:
+    RedisHandler.unbind()
+    assert RedisHandler.enabled is False
+    with pytest.raises(AttributeError, match="not bound"):
+        _ = RedisHandler.redis
 
 
 def test_handle_is_lazy_and_reads_bound_singleton() -> None:
