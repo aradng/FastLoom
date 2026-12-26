@@ -1,6 +1,6 @@
 import importlib
 import sys
-from types import ModuleType
+from types import FunctionType, ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -115,7 +115,9 @@ def test_signal_document_registers_underscore_after_event_hooks(
             model, event, ActionDirections.AFTER
         )
         assert expected_hook in [
-            getattr(action, "__name__", None) for action in actions
+            action.__name__
+            for action in actions
+            if isinstance(action, FunctionType)
         ]
     finally:
         ActionRegistry.clean_actions(model)
@@ -150,7 +152,9 @@ def test_created_updated_at_registers_before_event_hook(
             _TimestampedDoc, event, ActionDirections.BEFORE
         )
         assert "update_updated_at" in [
-            getattr(action, "__name__", None) for action in actions
+            action.__name__
+            for action in actions
+            if isinstance(action, FunctionType)
         ]
     finally:
         ActionRegistry.clean_actions(_TimestampedDoc)

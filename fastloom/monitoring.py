@@ -280,11 +280,7 @@ class Instruments(Enum):
         return cast(Callable[..., Any], self.value)(*args, **kwargs)
 
 
-type Instrument = (
-    Instruments
-    | Callable[..., Any]
-    | tuple[Instruments | Callable[..., Any], Sequence[Any]]
-)
+type Instrument = Instruments | Callable[[], Any]
 
 
 def instrument_otel(
@@ -307,13 +303,8 @@ def instrument_otel(
     )
 
     instrument_logging(settings)
-    for item in only:
-        args: Sequence[Any] | None = None
-        if isinstance(item, tuple):
-            target, args = item
-        else:
-            target = item
-        target(*args) if args is not None else target()
+    for instrument in only:
+        instrument()
 
 
 def infer_broker_instruments(settings: BaseModel) -> list[Instruments]:
