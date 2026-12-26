@@ -8,7 +8,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.signals.kafka.depends import KafkaSubscriber
-from fastloom.signals.kafka.settings import KafkaSettings
+from fastloom.signals.kafka.settings import KafkaSubscriptable
 
 # see docs/internal-testing.md#kafka for why this runs at module scope
 kafka_span_exporter = InMemorySpanExporter()
@@ -17,7 +17,7 @@ _provider.add_span_processor(SimpleSpanProcessor(kafka_span_exporter))
 trace.set_tracer_provider(_provider)
 
 
-class _TracedKafkaSettings(ObservabilitySettings, KafkaSettings): ...
+class _TracedKafkaSettings(ObservabilitySettings, KafkaSubscriptable): ...
 
 
 @pytest.fixture

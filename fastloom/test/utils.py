@@ -24,12 +24,16 @@ except ImportError:
     pass
 
 if typing.TYPE_CHECKING:
-    # from fastloom.file.schemas import FileMessage
 
     class ResponseType(typing.Protocol):
-        status_code: int
-        text: str
-        is_success: bool
+        @property
+        def status_code(self) -> int: ...
+
+        @property
+        def text(self) -> str: ...
+
+        @property
+        def is_success(self) -> bool: ...
 
 else:
     ResponseType = Response
@@ -70,8 +74,6 @@ def assert_deep_diff(
             compare_func = _iterable_diff_compare_func(key)
             group_by = key
         else:
-            _actual_item: dict[str, typing.Any]
-            _expected_item: dict[str, typing.Any]
             for _, (_actual_item, _expected_item) in enumerate(
                 zip_longest(
                     sorted(actual, key=itemgetter(key)),
@@ -86,7 +88,7 @@ def assert_deep_diff(
         expected,
         actual,
         ignore_order=True,
-        exclude_types={type(...)},  # ignore comparison with ellipsis
+        exclude_types=[type(...)],  # ignore comparison with ellipsis
         verbose_level=2,
         ignore_type_subclasses=False,
         ignore_nan_inequality=True,

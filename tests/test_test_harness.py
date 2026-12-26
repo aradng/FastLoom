@@ -61,8 +61,8 @@ def test_settings_are_dumped_only_when_loaded(mocker):
     with patched_settings(_Settings()):
         settings = import_module("fastloom.tenant.settings")
         dump.assert_not_called()
-        settings.load_settings()
-        settings.load_settings()
+        settings.load_settings(_Settings)
+        settings.load_settings(_Settings)
     dump.assert_called_once()
     assert load.call_count == 2
     assert load.call_args.kwargs["config_stream"] == "default: {}"
@@ -73,16 +73,20 @@ def test_workers_get_the_controllers_containers():
     config = SimpleNamespace(stash={shared._SHARED: {"postgres": container}})
     node = SimpleNamespace(config=config, workerinput={})
 
-    shared.pytest_configure_node(node)
+    shared.pytest_configure_node(node)  # ty: ignore[invalid-argument-type]
 
     worker = SimpleNamespace(workerinput=node.workerinput)
-    assert shared._shared(worker, "postgres") == container
+    assert (
+        shared._shared(worker, "postgres")  # ty: ignore[invalid-argument-type]
+        == container
+    )
 
 
 def test_postgres_is_published_on_loopback_only():
     with postgres() as (container, _):
         wrapped = container.get_wrapped_container()
         wrapped.reload()
+        assert wrapped.attrs is not None
         bindings = wrapped.attrs["NetworkSettings"]["Ports"]["5432/tcp"]
 
     assert {binding["HostIp"] for binding in bindings} == {"127.0.0.1"}

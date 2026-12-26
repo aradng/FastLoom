@@ -8,6 +8,7 @@ from starlette.types import ASGIApp
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.signals import BaseDocumentSignal
+from fastloom.monitoring import Instrument
 from fastloom.signals.kafka.depends import KafkaSubscriber
 from fastloom.signals.kafka.healthcheck import (
     get_healthcheck as kafka_signal_hc,
@@ -50,7 +51,7 @@ from fastloom.signals.rabbit.depends import RabbitSubscriber
 from fastloom.signals.rabbit.healthcheck import (
     get_healthcheck as signal_hc,
 )
-from fastloom.tenant.settings import ConfigAlias as Configs
+from fastloom.tenant.settings import Configs
 
 Route = tuple[APIRouter, str, str]
 SettingsCls = type[BaseModel]
@@ -74,7 +75,7 @@ class App(BaseModel):
     signals_module: ModuleType | None = None
     models_module: ModuleType | None = None
     healthchecks: list[Healthcheck] = Field(default_factory=list)
-    additional_instruments: list[Callable] = Field(default_factory=list)
+    additional_instruments: list[Instrument] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
     internal_routes: list[Route] = Field(default_factory=list)
     mounts: list[tuple[str, ASGIApp] | tuple[str, ASGIApp, str]] = Field(
@@ -119,18 +120,16 @@ class App(BaseModel):
     def load_healthchecks(self, app: FastAPI) -> None:
         handlers: list[Healthcheck] = list(self.healthchecks)
         if self.cache_healthcheck:
-            handlers.append(
-                cache_hc(Configs[RedisSettings].general.REDIS_URL)  # type: ignore[misc]
-            )
+            handlers.append(cache_hc(Configs[RedisSettings].general.REDIS_URL))
         if self.models:
-            handlers.append(db_hc(Configs[MongoSettings].general.MONGO_URI))  # type: ignore[misc]
+            handlers.append(db_hc(Configs[MongoSettings].general.MONGO_URI))
         if self.signals_module and isinstance(
-            Configs[RabbitmqSettings].general,  # type: ignore[misc]
+            Configs[RabbitmqSettings].general,
             RabbitmqSettings,
         ):
             handlers.append(signal_hc(RabbitSubscriber.router))
         if self.signals_module and isinstance(
-            Configs[KafkaSettings].general,  # type: ignore[misc]
+            Configs[KafkaSettings].general,
             KafkaSettings,
         ):
             handlers.append(kafka_signal_hc(KafkaSubscriber.router))
@@ -159,11 +158,11 @@ class App(BaseModel):
             return self
 
         has_rabbit = isinstance(
-            Configs[RabbitmqSettings].general,  # type: ignore[misc]
+            Configs[RabbitmqSettings].general,
             RabbitmqSettings,
         )
         has_kafka = isinstance(
-            Configs[KafkaSettings].general,  # type: ignore[misc]
+            Configs[KafkaSettings].general,
             KafkaSettings,
         )
         if has_rabbit or has_kafka:

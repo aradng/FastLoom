@@ -1,4 +1,4 @@
-import pytest_asyncio
+import pytest
 from fastapi.testclient import TestClient
 
 from fastloom.launcher.main import app
@@ -6,7 +6,7 @@ from fastloom.settings.base import FastAPISettings
 from fastloom.tenant.settings import ConfigAlias
 
 
-@pytest_asyncio.fixture
+@pytest.fixture
 def init_app(
     tenant_name: str,
     TC: ConfigAlias[FastAPISettings],

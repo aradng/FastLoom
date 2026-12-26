@@ -117,7 +117,7 @@ class BasePaginationQuery(BaseModel, Generic[MaxLimit, DefaultLimit]):
                 limit=(PageLimit[Literal[max_size]], default),
             )
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def skip(self) -> int:
         return self.limit * self.offset
@@ -129,7 +129,7 @@ class PaginatedResponse[T](BaseModel):
 
 
 class BaseTenantSettingsDocument(CreatedUpdatedAtSchema, Document):
-    id: str  # type: ignore[assignment]
+    id: str  # ty: ignore[incompatible-attribute-override]
 
     class Settings:
         name = "settings"

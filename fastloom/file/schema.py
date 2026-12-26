@@ -2,7 +2,7 @@ import json
 from collections.abc import Generator
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -22,7 +22,7 @@ def _file_to_path(
         return None
 
     if isinstance(file, str):
-        return RequiredMediaPath(file)
+        return Path(file)
 
     if isinstance(file, Path):
         return file
@@ -67,9 +67,20 @@ class FileMessage(Filename, FileContentData):
 FileIn = Annotated[Filename | None, Field(None)]
 
 
-class BaseFile(Filename, FileContentData):
-    path: MediaPath = None
-    matched: bool
+class _FileMatchBase(Filename):
+    if TYPE_CHECKING:
+
+        @property
+        def path(self) -> Path | str | None: ...
+
+        @property
+        def content_type(self) -> str | None: ...
+
+        @property
+        def content_length(self) -> int | None: ...
+
+        @property
+        def matched(self) -> bool: ...
 
     @model_validator(mode="after")
     def validate_content_length_and_matched(self):
@@ -89,14 +100,19 @@ class BaseFile(Filename, FileContentData):
         return self
 
 
-class UnmatchedFile(BaseFile):
+class BaseFile(FileContentData, _FileMatchBase):
+    path: MediaPath = None
+    matched: bool
+
+
+class UnmatchedFile(_FileMatchBase):
     path: NoneField = None
     content_type: NoneField = None
     content_length: NoneField = None
     matched: Literal[False] = False
 
 
-class MatchedFile(BaseFile):
+class MatchedFile(_FileMatchBase):
     path: RequiredMediaPath = Field(default_factory=Path)
     content_type: str = Field(default_factory=str)
     content_length: int = -1

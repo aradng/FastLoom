@@ -9,6 +9,7 @@ from textwrap import dedent
 
 import pytest
 from fastapi import FastAPI
+from starlette.routing import Route as StarletteRoute
 
 from fastloom.auth.depends import OptionalJWTAuth
 from fastloom.healthcheck.handler import init_healthcheck
@@ -660,7 +661,8 @@ def test_fastloom_routes_match_what_fastapi_and_fastloom_register():
     assert {
         (method, route.path)
         for route in app.routes
-        for method in getattr(route, "methods", set()) - {"HEAD"}
+        if isinstance(route, StarletteRoute) and route.methods is not None
+        for method in route.methods - {"HEAD"}
     } <= FRAMEWORK
 
 

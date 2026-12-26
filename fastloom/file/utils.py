@@ -19,9 +19,9 @@ async def get_or_create_reference(
         return None
     return await file_ref_cls.find_one(
         file_ref_cls.name == file_in.name, file_ref_cls.tenant == tenant
-    ) or file_ref_cls(  # type: ignore[call-arg]
+    ) or file_ref_cls(  # ty: ignore[missing-argument]
         id=PydanticObjectId(),
         name=file_in.name,
         matched=False,
-        tenant=tenant,  # TODO: wtf is wrong with providing tenant? mypy blames
+        tenant=tenant,
     )

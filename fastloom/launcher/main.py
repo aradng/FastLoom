@@ -38,7 +38,7 @@ from fastloom.signals.rabbit.depends import (
     RabbitSubscriptable,
 )
 from fastloom.signals.rabbit.settings import RabbitmqSettings
-from fastloom.tenant.settings import ConfigAlias as Configs
+from fastloom.tenant.settings import Configs
 
 logger: Logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def app():
             app.dependency_overrides
         )
         internal_app.state = public_app.state = app.state
-        app.openapi = public_app.openapi  # type: ignore[method-assign]
+        app.openapi = public_app.openapi
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],

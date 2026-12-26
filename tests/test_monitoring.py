@@ -11,6 +11,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
+from sentry_sdk.types import Event, Hint
 
 from fastloom.monitoring import (
     Instruments,
@@ -87,6 +88,23 @@ def test_instrument_brokers_noop_when_otel_disabled(monkeypatch):
     mocked_infer.assert_not_called()
 
 
+def test_instrument_brokers_invokes_inferred_enum_members(monkeypatch):
+    called: list[str] = []
+    monkeypatch.setattr(
+        "fastloom.monitoring.infer_broker_instruments",
+        lambda _settings: [Instruments.RABBIT],
+    )
+    monkeypatch.setattr(
+        Instruments.RABBIT,
+        "_value_",
+        lambda: called.append("rabbit"),
+    )
+
+    instrument_brokers(_observability_settings(OTEL_ENABLED=1))
+
+    assert called == ["rabbit"]
+
+
 def _mcp_event(status: int | None, *, logger: str = "fastmcp.server.server"):
     if status is None:
         exc: BaseException = RuntimeError("fastmcp fell over")
@@ -133,7 +151,7 @@ def test_drop_mcp_client_errors_ignores_other_loggers():
 
 
 def test_drop_mcp_client_errors_keeps_events_without_exceptions():
-    event = {"logger": "fastmcp.server.server"}
+    event: Event = {"logger": "fastmcp.server.server"}
 
     assert drop_mcp_client_errors(event, {}) is event
 
@@ -153,8 +171,8 @@ def test_drop_mcp_client_errors_ignores_a_merely_contextual_client_error():
     assert exc.__cause__ is None
     assert isinstance(exc.__context__, httpx2.HTTPStatusError)
 
-    event = {"logger": "fastmcp.server.server"}
-    hint = {"exc_info": (type(exc), exc, exc.__traceback__)}
+    event: Event = {"logger": "fastmcp.server.server"}
+    hint: Hint = {"exc_info": (type(exc), exc, exc.__traceback__)}
 
     assert drop_mcp_client_errors(event, hint) is event
 
@@ -171,8 +189,8 @@ def test_drop_mcp_client_errors_survives_a_cyclic_cause_chain():
 
     assert a.__cause__ is b and b.__cause__ is a
 
-    event = {"logger": "fastmcp.server.server"}
-    hint = {"exc_info": (type(a), a, a.__traceback__)}
+    event: Event = {"logger": "fastmcp.server.server"}
+    hint: Hint = {"exc_info": (type(a), a, a.__traceback__)}
 
     assert drop_mcp_client_errors(event, hint) is event
 

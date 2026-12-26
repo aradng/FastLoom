@@ -3,7 +3,7 @@ import logging
 import os
 import signal
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     AsyncExitStack,
@@ -77,23 +77,23 @@ def setup_brokers() -> None:
         RabbitSubscriptable,
     )
     from fastloom.signals.rabbit.settings import RabbitmqSettings
-    from fastloom.tenant.settings import ConfigAlias as Configs
+    from fastloom.tenant.settings import Configs
 
-    instrument_brokers(Configs[ObservabilitySettings].general)  # type: ignore[misc]
+    instrument_brokers(Configs[ObservabilitySettings].general)
     if isinstance(
-        Configs[RabbitSubscriptable].general,  # type: ignore[misc]
+        Configs[RabbitSubscriptable].general,
         RabbitmqSettings,
     ):
-        RabbitSubscriber(Configs[RabbitSubscriptable].general)  # type: ignore[misc]
+        RabbitSubscriber(Configs[RabbitSubscriptable].general)
     elif AIO_PIKA_INSTALLED:
         logging.warning("Settings Does Not Inherit from RabbitmqSettings")
     if isinstance(
-        Configs[KafkaSubscriptable].general,  # type: ignore[misc]
+        Configs[KafkaSubscriptable].general,
         KafkaSettings,
     ):
-        debug = Configs[LauncherSettings].general.DEBUG  # type: ignore[misc]
+        debug = Configs[LauncherSettings].general.DEBUG
         KafkaSubscriber(
-            Configs[KafkaSubscriptable].general,  # type: ignore[misc]
+            Configs[KafkaSubscriptable].general,
             allow_auto_create_topics=debug,
         )
     elif CONFLUENT_KAFKA_INSTALLED:
@@ -105,7 +105,7 @@ def reload_app():
     from pathlib import Path
 
     from fastloom.launcher.settings import LauncherSettings
-    from fastloom.tenant.settings import ConfigAlias as Configs
+    from fastloom.tenant.settings import Configs
 
     Path(
         next(
@@ -156,7 +156,7 @@ def combine_lifespans[AppT](
     """  # noqa: E501
 
     @asynccontextmanager
-    async def combined(app: AppT) -> AsyncIterator[dict[str, Any]]:
+    async def combined(app: AppT) -> AsyncGenerator[dict[str, Any]]:
         merged: dict[str, Any] = {}
         async with AsyncExitStack() as stack:
             for ls in lifespans:

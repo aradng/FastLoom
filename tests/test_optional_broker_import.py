@@ -52,7 +52,7 @@ def missing(request):
     }
     _drop_affected_modules()
     for name in request.param:
-        sys.modules[name] = None
+        sys.modules[name] = None  # ty: ignore[invalid-assignment]
     try:
         yield
     finally:

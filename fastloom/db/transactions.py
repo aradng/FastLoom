@@ -1,5 +1,6 @@
 import functools
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.client_session import AsyncClientSession
@@ -31,14 +32,14 @@ class MongoTransactionManager:
         await self.client.close()
 
 
-def with_transaction[T, **P](
+def with_transaction[T](
     mongo_uri: str,
 ) -> Callable[[Callable[..., Awaitable[T]]], Callable[..., Awaitable[T]]]:
     def transaction_wrapper(
-        func: Callable[P, Awaitable[T]],
-    ) -> Callable[P, Awaitable[T]]:
+        func: Callable[..., Awaitable[T]],
+    ) -> Callable[..., Awaitable[T]]:
         @functools.wraps(func)
-        async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+        async def wrapper(*args: Any, **kwargs: Any) -> T:
             async with MongoTransactionManager(mongo_uri) as session:
                 kwargs["session"] = session
                 return await func(*args, **kwargs)

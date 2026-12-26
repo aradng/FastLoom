@@ -7,9 +7,7 @@ from json import JSONDecodeError
 from typing import TYPE_CHECKING, Annotated
 
 if TYPE_CHECKING:
-    from aredis_om.model.model import (
-        NotFoundError,  # type: ignore[import-untyped]
-    )
+    from aredis_om.model.model import NotFoundError
 else:
     try:
         from aredis_om.model.model import NotFoundError

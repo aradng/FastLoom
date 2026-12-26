@@ -13,7 +13,7 @@ class OAuth2MergedScheme(OAuthFlow):
     authorizationUrl: Str[HttpUrl] | None = None
     tokenUrl: Str[HttpUrl] | None = None
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def flows(self) -> OAuthFlows:
         if self.authorizationUrl is None and self.tokenUrl is None:
@@ -27,7 +27,7 @@ class OAuth2MergedScheme(OAuthFlow):
         )
         # ^ implicit & ROPC are deprecated in OAUTH2.1
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def oauth2_enabled(self) -> bool:
         return self.authorizationUrl is not None and self.tokenUrl is not None
@@ -36,7 +36,7 @@ class OAuth2MergedScheme(OAuthFlow):
 class OIDCCScheme(BaseModel):
     OIDC_URL: Str[HttpUrl] | None = None
 
-    @computed_field  # type: ignore[misc]
+    @computed_field
     @property
     def oidc_enabled(self) -> bool:
         return self.OIDC_URL is not None

@@ -13,7 +13,10 @@ from fastloom.db.monitoring import response_hook
 def _capture(reply: Any) -> Any:
     span = MagicMock()
     span.is_recording.return_value = True
-    response_hook(span, SimpleNamespace(reply=reply))  # type: ignore[arg-type]
+    response_hook(
+        span,
+        SimpleNamespace(reply=reply),  # ty: ignore[invalid-argument-type]
+    )
     span.set_attribute.assert_called_once()
     attr, serialized = span.set_attribute.call_args.args
     assert attr == "db.mongodb.server_reply"

@@ -46,13 +46,13 @@ class UserClaims(BaseModel):
         default_factory=dict
     )
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def tenant(self) -> str:
         assert self.iss.path is not None
         return self.iss.path.split("/")[-1]
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def organization(self) -> Organization | None:
         if self.organizations:
@@ -65,7 +65,7 @@ class UserClaims(BaseModel):
             )
         return None
 
-    @computed_field  # type: ignore[prop-decorator]
+    @computed_field
     @property
     def is_admin(self) -> bool:
         return ADMIN_ROLE in self.roles

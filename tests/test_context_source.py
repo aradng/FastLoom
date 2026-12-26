@@ -17,7 +17,7 @@ from fastloom.tenant.depends import ContextSource
 
 async def test_context_source_extracts_tenant_from_message_body():
     message = RabbitMessage(
-        raw_message=None,
+        raw_message=None,  # ty: ignore[invalid-argument-type]
         body=b'{"tenant": "acme", "foo": "bar"}',
         headers={"content-type": "application/json"},
         content_type="application/json",

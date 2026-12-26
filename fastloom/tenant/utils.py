@@ -49,23 +49,23 @@ class SettingCacheSchema[V: BaseModel]:
         self.config = create_optional_model(
             model, name=f"OptionalConfig{model.__name__}"
         )
-        self.document = create_model(
+        self.document = create_model(  # ty: ignore[invalid-assignment]
             f"{model.__name__}Document",
-            __base__=(  # type: ignore[arg-type]
+            __base__=(
                 self.optional,
                 BaseTenantSettingsDocument,
             ),
         )
-        self.cache = create_model(
+        self.cache = create_model(  # ty: ignore[invalid-assignment]
             f"{model.__name__}Cache",
-            __base__=(  # type: ignore[arg-type]
+            __base__=(
                 self.optional,
                 BaseTenantSettingCache,
             ),
             __cls_kwargs__={"index": True},
         )
 
-    def validate(self, fetched: V) -> V:
+    def validate(self, fetched: BaseModel) -> V:
         return self.model.model_validate(
             self.config_default | (fetched.model_dump(exclude_defaults=True))
         )
@@ -85,7 +85,7 @@ class SettingCacheSchema[V: BaseModel]:
             else v._copy()
             for k, v in self.model.model_fields.items()
         }
-        schema_model: BaseModel = create_model(  # type: ignore[call-overload]
+        schema_model: type[BaseModel] = create_model(  # ty: ignore[no-matching-overload]
             f"{self.model.__name__}Schema",
             **{k: (v.annotation, v) for k, v in fields.items()},
         )
@@ -124,9 +124,9 @@ def load_settings[T: BaseModel](
             DEFAULT_CONFIG_KEY: settings_cls.model_validate(
                 _default_config, extra="allow"
             )
-        }  # type: ignore[valid-type]
+        }
     return (
-        RootModel[dict[str, settings_cls]]  # type: ignore[valid-type]
+        RootModel[dict[str, settings_cls]]  # ty: ignore[invalid-type-form]
         .model_validate(
             {
                 tenant: _default_config | (config or {})
