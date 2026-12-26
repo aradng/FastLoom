@@ -68,6 +68,29 @@ def test_bound_singleton_auto_wraps_annotations() -> None:
     assert AutoService.shared == 7
 
 
+def test_bound_context_manager_restores_previous() -> None:
+    class Scoped(BoundSingleton):
+        label: str
+
+        def __init__(self, label: str) -> None:
+            super().__init__()
+            self.label = label
+
+    with Scoped.bound(None):
+        Scoped("inner")
+        assert Scoped.label == "inner"
+    with pytest.raises(AttributeError, match="not bound"):
+        _ = Scoped.label
+
+    outer = Scoped("outer")
+    override = Scoped.__new__(Scoped)
+    override.label = "override"
+    with Scoped.bound(override):
+        assert Scoped.label == "override"
+    assert Scoped.self is outer
+    assert Scoped.label == "outer"
+
+
 def test_handle_is_lazy_and_reads_bound_singleton() -> None:
     tc = Configs.handle(_ServiceSettings, _TenantSettings)
     assert isinstance(tc, Configs)

@@ -53,12 +53,11 @@ def tc_context[V: BaseModel, T: BaseModel](
 ) -> "Generator[Configs[BaseModel, BaseModel]]":
     from fastloom.tenant.settings import Configs
 
-    with patched_settings(service_settings, tenant_settings):
-        token = Configs.bind(Configs(get_settings_cls(), get_tenant_cls()))
-        try:
-            yield Configs.self
-        finally:
-            Configs.reset(token)
+    with (
+        patched_settings(service_settings, tenant_settings),
+        Configs.bound(None),
+    ):
+        yield Configs(get_settings_cls(), get_tenant_cls())
 
 
 @contextmanager
@@ -77,11 +76,8 @@ def override_fields(
 
     patched = copy.copy(Configs.self)
     patched.general = patched.general.model_copy(update=field_updates)
-    token = Configs.bind(patched)
-    try:
+    with Configs.bound(patched):
         yield patched
-    finally:
-        Configs.reset(token)
 
 
 def patch_tenant_loader_at_import[V: BaseModel, T: BaseModel](

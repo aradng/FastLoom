@@ -3,7 +3,8 @@ from __future__ import annotations
 import inspect
 import sys
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, ClassVar, Self, cast, get_origin
 
@@ -13,11 +14,6 @@ from typing_extensions import deprecated
 
 if sys.version_info >= (3, 14):
     from annotationlib import Format, get_annotations
-
-
-@dataclass(frozen=True, slots=True)
-class Token[T]:
-    previous: T
 
 
 _MISSING = object()
@@ -99,20 +95,22 @@ class BoundSingleton:
         return cls._self
 
     @classmethod
-    def bind(cls, instance: Self) -> Token[Self | None]:
-        token = Token(cls._self)
+    def bind(cls, instance: Self) -> None:
         cls._self = instance
-        return token
 
     @classmethod
-    def unbind(cls) -> Token[Self | None]:
-        token = Token(cls._self)
+    def unbind(cls) -> None:
         cls._self = None
-        return token
 
     @classmethod
-    def reset(cls, token: Token[Self | None]) -> None:
-        cls._self = token.previous
+    @contextmanager
+    def bound(cls, instance: Self | None = None) -> Generator[Self | None]:
+        previous = cls._self
+        cls._self = instance
+        try:
+            yield instance
+        finally:
+            cls._self = previous
 
 
 class SelfSustainingMeta(type):
@@ -143,20 +141,12 @@ class SelfSustaining(metaclass=SelfSustainingMeta):
         type(self).bind(self)  # store the singleton
 
     @classmethod
-    def bind(cls, instance: Self) -> Token[Self | None]:
-        token = Token(cls._self)
+    def bind(cls, instance: Self) -> None:
         type.__setattr__(cls, "_self", instance)
-        return token
 
     @classmethod
-    def unbind(cls) -> Token[Self | None]:
-        token = Token(cls._self)
+    def unbind(cls) -> None:
         type.__setattr__(cls, "_self", None)
-        return token
-
-    @classmethod
-    def reset(cls, token: Token[Self | None]) -> None:
-        type.__setattr__(cls, "_self", token.previous)
 
 
 def optional_fieldinfo(
