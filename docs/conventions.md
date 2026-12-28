@@ -115,7 +115,7 @@ Do not instantiate a `BoundSingleton` class more than once per process — the s
 
 ## Optional-dependency import pattern
 
-Several capabilities (`mongo`, `postgres`, `vault`, `rabbit`, `redis`, `mcp`, …) are optional extras. Modules that touch them use this exact shape so type checkers see the real symbol and runtime degrades to a pydantic `BaseModel` stand-in:
+Several capabilities (`mongo`, `postgres`, `vault`, `unleash`, `rabbit`, `redis`, `mcp`, …) are optional extras. Modules that touch them use this exact shape so type checkers see the real symbol and runtime degrades to a pydantic `BaseModel` stand-in:
 
 ```python
 from typing import TYPE_CHECKING

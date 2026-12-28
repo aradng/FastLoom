@@ -89,12 +89,33 @@ wheels = [
 ]
 
 [[package]]
+name = "appdirs"
+version = "1.4.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/d8/05696357e0311f5b5c316d7b95f46c669dd9c15aaeecbb48c7d0aeb88c40/appdirs-1.4.4.tar.gz", hash = "sha256:7d5d0167b2b1ba821647616af46a749d1c653740dd0d2415100fe26e27afdf41", size = 13470, upload-time = "2020-05-11T07:59:51.037Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3b/00/2344469e2084fb287c2e0b57b72910309874c3245463acd6cf5e3db69324/appdirs-1.4.4-py2.py3-none-any.whl", hash = "sha256:a841dacd6b99318a741b166adb07e19ee71a274450e68237b4650ca1055ab128", size = 9566, upload-time = "2020-05-11T07:59:49.499Z" },
+]
+
+[[package]]
 name = "appnope"
 version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/11/f7/a82489c2b6ebe32d3e2831895ae19c77861f0eadf3bb16034484d965dbb2/appnope-1.0.0.tar.gz", hash = "sha256:685db59cb6043c3c2e528adc0b3bce3a5f8d09bcf7492c6ea650d1b7421f3c49", size = 5454, upload-time = "2026-08-20T21:36:13.748Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/46/c7/6b687cb0f83d2a51017d47953f2ee430ffad6fec2a8ebc964e0718a33eb1/appnope-1.0.0-py3-none-any.whl", hash = "sha256:6fe0c04218aab65c54c4ff81638cdbf848d89f5653b74d68638a137f200dd16e", size = 4158, upload-time = "2026-08-20T21:36:12.444Z" },
+]
+
+[[package]]
+name = "apscheduler"
+version = "3.11.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "tzlocal" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9a/3d/963e2e1cbda552fe468cf4cf4012d2578b284329b97d1cd8689afdb13636/apscheduler-3.11.4.tar.gz", hash = "sha256:057fc1520780346156f980dfb74e67ac37a447f09ae0502d0acf814b2d157ed8", size = 118733, upload-time = "2026-12-21T01:47:27.456Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d2/94/9a4213c49d7a0af57f3e707d0f2bb0b9cb1b7f8bb466700ee835e1c88e75/apscheduler-3.11.4-py3-none-any.whl", hash = "sha256:3f2382b3159137bd690363b816a44e8055f0a71b9365abe092d5883f9e1c9ab9", size = 65534, upload-time = "2026-12-21T01:47:25.96Z" },
 ]
 
 [[package]]
@@ -934,7 +955,7 @@ otel = [
 
 [[package]]
 name = "fastloom"
-version = "0.6.11"
+version = "0.6.12"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },
@@ -1015,6 +1036,9 @@ test = [
     { name = "pytest-xdist" },
     { name = "testcontainers" },
 ]
+unleash = [
+    { name = "unleashclient" },
+]
 vault = [
     { name = "hvac" },
 ]
@@ -1094,8 +1118,9 @@ requires-dist = [
     { name = "testcontainers", marker = "extra == 'test'", specifier = ">=4.16.0,<5.0.0" },
     { name = "ty", marker = "extra == 'dev'", specifier = ">=1.5,<2.0.0" },
     { name = "typing-extensions", specifier = ">=4.14.1,<5.0.0" },
+    { name = "unleashclient", marker = "extra == 'unleash'", specifier = ">=7.0.0,<8.0.0" },
 ]
-provides-extras = ["rabbit", "kafka", "redis", "http-cache", "fastapi", "mongo", "postgres", "celery", "httpx", "requests", "openai", "mcp", "vault", "policy", "dev", "test"]
+provides-extras = ["rabbit", "kafka", "redis", "http-cache", "fastapi", "mongo", "postgres", "celery", "httpx", "requests", "openai", "mcp", "vault", "unleash", "policy", "dev", "test"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1215,6 +1240,18 @@ rabbit = [
 ]
 redis = [
     { name = "redis" },
+]
+
+[[package]]
+name = "fcache"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "appdirs" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bf/44/1441c96346698a5f5c2676109911dc4c70b7086755ed15b80164fd4d2f71/fcache-0.5.0.tar.gz", hash = "sha256:bc7a50d1ec2b2b66b1ab0ab2de6076ec1c9e8b524cfcaea5ff07064bdcd784c9", size = 7221, upload-time = "2023-03-19T22:11:53.018Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/7f/de1c875d8ea4850ec90d57c340007fe2f8a8dbbafd278ab96e5ae3b602fe/fcache-0.5.0-py3-none-any.whl", hash = "sha256:2fb3af3482456e264fb271213dd1603de6a583afd7d8cc1f0875f37821f58530", size = 8066, upload-time = "2023-03-19T22:11:54.49Z" },
 ]
 
 [[package]]
@@ -1531,6 +1568,19 @@ wheels = [
 ]
 
 [[package]]
+name = "importlib-metadata"
+version = "10.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "lazy-importer" },
+    { name = "zipp" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7f/61/0c0fae37eb561d8fddb788cbae0f227051628d70d67498a8a116c1f547d7/importlib_metadata-10.2.0-py3-none-any.whl", hash = "sha256:c7a4bf1c7479601f6b8e437cfc14f4f77028ba62a8f34ae95cd93d9774dfba51", size = 34109, upload-time = "2026-11-09T19:09:09.942Z" },
+]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1825,6 +1875,27 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/57/31/3e632ebce43c684dcc6eead4660b33307e6153be87e33c14e1ed9875deff/kombu-5.7.0.tar.gz", hash = "sha256:31e62fdfd2381caa3422f8e02b84a491d9a2180ddda74507b57f4cb1e1c2c2c9", size = 627051, upload-time = "2026-11-03T05:58:33.446Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/84/20/f73d8e0bff9708b0f2337220be1b5d7ebd738bc3a89b63cf44d257157014/kombu-5.7.0-py3-none-any.whl", hash = "sha256:dede73bff4c89175be382c4203d2f167cf7017c384396ec75c36a1b5678f1587", size = 266635, upload-time = "2026-11-03T05:58:31.475Z" },
+]
+
+[[package]]
+name = "launchdarkly-eventsource"
+version = "1.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "urllib3" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/28/71/5700968e72bd7ddadd7bd42e88085889d10155c3cfce9576e351decb5d86/launchdarkly_eventsource-1.8.0.tar.gz", hash = "sha256:79a2df66a4f989ea8d34a4dcfa9c7aceb8fc0b5ea2b42bfb36534a5a75e64406", size = 46841, upload-time = "2026-12-22T17:50:33.424Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/5c/7ee87475e2fe7d53f57757f6e77652040dff73f59bc9f4360a671705ceae/launchdarkly_eventsource-1.8.0-py3-none-any.whl", hash = "sha256:4dcfdf72d074d969a67a7766d96b3224c578869e937ad728286feb02703c9a66", size = 29642, upload-time = "2026-12-22T17:50:32.477Z" },
+]
+
+[[package]]
+name = "lazy-importer"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/23/d2c8308466a6831043ac3518e480c2e1a06b21a13e0a8f6542ab29cf592a/lazy_importer-0.1.0.tar.gz", hash = "sha256:b2e296716ce015c0cd80e57b940e52727c5b934b34b8656d5ce06bdd0ee5fbdd", size = 84008, upload-time = "2026-10-20T00:36:58.369Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/28/7ded071d0975dcc6d5d106ffbf7b3ca420f7caa3b8a235fa604b6e37032a/lazy_importer-0.1.0-py3-none-any.whl", hash = "sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739", size = 12580, upload-time = "2026-10-20T00:36:57.176Z" },
 ]
 
 [[package]]
@@ -3772,6 +3843,15 @@ wheels = [
 ]
 
 [[package]]
+name = "semver"
+version = "3.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/06/bef2db55012e56fc92c0fa9dd29feb5f2af4936a0e171c54d30949ff47ce/semver-3.2.2.tar.gz", hash = "sha256:ac792a1e542488942e6f13c86a5357c32aa2563a7c5f40b05fd5ff6ef6049dc1", size = 294429, upload-time = "2026-12-16T14:05:55.538Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6c/35/c8d60280dd7da801808b151cb31ed01a5058f835582ea097dedc51ef92c2/semver-3.2.2-py3-none-any.whl", hash = "sha256:7ae23e812c4c274ddc842d5a4283b24d0da11418c2957ffb0c29220c4c36012c", size = 20355, upload-time = "2026-12-16T14:05:54.107Z" },
+]
+
+[[package]]
 name = "sentry-sdk"
 version = "3.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4133,6 +4213,25 @@ wheels = [
 ]
 
 [[package]]
+name = "unleashclient"
+version = "7.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "apscheduler" },
+    { name = "fcache" },
+    { name = "importlib-metadata" },
+    { name = "launchdarkly-eventsource" },
+    { name = "python-dateutil" },
+    { name = "requests" },
+    { name = "semver" },
+    { name = "yggdrasil-engine" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/1f/27/ae33662a6923ffdf2df89470036e27565d2077ee863b5a41d7ea8f10719d/unleashclient-7.0.1.tar.gz", hash = "sha256:2d6b6abf35e849e7874ab1abbd52ca879cd8926f3941ffe84b60c829a2902908", size = 78980, upload-time = "2026-11-25T11:53:05.881Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/4d/d84820203d150a4511d8199ea41f93f126f3ec87fc5b57c099a46080a433/unleashclient-7.0.1-py3-none-any.whl", hash = "sha256:f6c4ca00212b1ae2eac24aa9907b9a03d12788045916ffe8f53b98edae26b4ce", size = 65592, upload-time = "2026-11-25T11:53:04.701Z" },
+]
+
+[[package]]
 name = "urllib3"
 version = "2.8.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4490,4 +4589,29 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7e/af/19fbdce41412e1b96825544cc52cd7029d3724655d0988237972f078bd29/yarl-1.25.1-cp314-cp314t-win_amd64.whl", hash = "sha256:734f6e5400352ac4254456003d462866c684703570929cff7a7bde015d0cb371", size = 107386, upload-time = "2026-09-15T19:33:29.009Z" },
     { url = "https://files.pythonhosted.org/packages/2a/99/f6431c8968e89be608d74b28ae2d024521b2953f27dd44e0dece5e04f67a/yarl-1.25.1-cp314-cp314t-win_arm64.whl", hash = "sha256:287e99ff5aa4dc1c7630bfc683ded6f106d756c99dec432a2d7f197a784f51c6", size = 102094, upload-time = "2026-09-15T19:33:31.151Z" },
     { url = "https://files.pythonhosted.org/packages/54/22/318c7980066769c6bcd9221ed2248294f5698811da099013098c670565ed/yarl-1.25.1-py3-none-any.whl", hash = "sha256:681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3", size = 63617, upload-time = "2026-09-15T19:34:59.616Z" },
+]
+
+[[package]]
+name = "yggdrasil-engine"
+version = "3.0.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/11/dc/7954fe40057b8146707713d900092cc4e2ee3ffb673f12b171ad9e8483cd/yggdrasil_engine-3.0.1.tar.gz", hash = "sha256:51cbd9e768f9f0b4cf6c9aead0398ee03db6f885609823b87ec620c9c928213d", size = 28974, upload-time = "2026-11-25T10:21:53.228Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ee/6a/887a983667c7fe7f62f9c8319c31d9816ee3cd69c1a677ae13428e864aa8/yggdrasil_engine-3.0.1-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:17e0be59a00ea7e65d14f70095e5175bdacf290c08826fb69ed662572c8cc22e", size = 1195817, upload-time = "2026-11-25T10:21:41.982Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/eb/7e56928eca72ba903b23d9ef0060cf77d64d6c34a33479a8f043d040ea97/yggdrasil_engine-3.0.1-cp310-abi3-macosx_11_0_x86_64.whl", hash = "sha256:ce1f3c09fd3c7efe030e482358b51dabd601d23321c94ce406cb22416fa05d31", size = 1261699, upload-time = "2026-11-25T10:21:43.241Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/1d/322cbec71d355808a23b6e2c623902256f28fb95e73ba095361d2f14c12d/yggdrasil_engine-3.0.1-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:01f9852203d6fa704c8e49d2f95082f4fa1f862ee4e95a5bf1cdafd35ffe9455", size = 1280958, upload-time = "2026-11-25T10:21:44.601Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/cb/a8ea9d87b71dcfc4a1b90ed6fed3e882cf31cc34652787f260c349566d5c/yggdrasil_engine-3.0.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b1310c8cf43047f065f5c7024a961665662e01f2731876e61e397af79948aad5", size = 1329599, upload-time = "2026-11-25T10:21:46.135Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/f2/2bc794c8560dbceb7ce932b902a71fd77eeec3dad099218870a782dcf701/yggdrasil_engine-3.0.1-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:3cfcafa3c01fbf9dbfce7586d14ca5c11032dd00c01880768558c645fe7a1726", size = 1458787, upload-time = "2026-11-25T10:21:47.373Z" },
+    { url = "https://files.pythonhosted.org/packages/88/22/91b34e9394c6af3a0f930778dec101e2a5822aed2ce33ee17c8a711d7d31/yggdrasil_engine-3.0.1-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:d60bfadb98967efa67e2e7eb53816276a472638ee494ff6fcde5b25991d05e32", size = 1548704, upload-time = "2026-11-25T10:21:48.513Z" },
+    { url = "https://files.pythonhosted.org/packages/74/ff/649351873c995aa232f852e771e8cdc5e23641e43d1335b63431f2f36850/yggdrasil_engine-3.0.1-cp310-abi3-win_amd64.whl", hash = "sha256:ffa7bb5ee2a2f288449f8eacb392d9ff43197a02b077ccc5a502f943578d3b5c", size = 1207877, upload-time = "2026-11-25T10:21:49.871Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/73/b0bea9fa6029c8dbea306f85f511d88cf98a75ef0929c2c594550d5f5a50/yggdrasil_engine-3.0.1-cp310-abi3-win_arm64.whl", hash = "sha256:e5b2549aca1562ff91a80730e96ede3f3da16549f408012503064442417a8868", size = 1114312, upload-time = "2026-11-25T10:21:51.463Z" },
+]
+
+[[package]]
+name = "zipp"
+version = "4.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/05/ba1458dee0ac485b2a01071c1b88f5199fe878a485df482e10e1ef2205cc/zipp-4.1.2.tar.gz", hash = "sha256:cf474b90b07ea932637e17c6b9479de2b2882900b0d311bdaf4f5c000a15a97f", size = 27864, upload-time = "2026-10-21T18:57:04.743Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl", hash = "sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d", size = 10581, upload-time = "2026-10-21T18:57:03.79Z" },
 ]

@@ -8,9 +8,11 @@ _AFFECTED_PREFIXES = (
     "confluent_kafka",
     "faststream",
     "hvac",
+    "UnleashClient",
     "fastloom.extras",
     "fastloom.signals",
     "fastloom.vault",
+    "fastloom.flags",
     "fastloom.db.sql",
     "fastloom.tenant.depends",
     "fastloom.tenant.settings",
@@ -30,6 +32,9 @@ _MODULES = (
     "fastloom.vault.lifehooks",
     "fastloom.vault.utils",
     "fastloom.vault.db",
+    "fastloom.flags.settings",
+    "fastloom.flags.lifehooks",
+    "fastloom.flags.schemas",
     "fastloom.db.sql.manager",
     "fastloom.db.signals",
     "fastloom.file.signals",
@@ -45,6 +50,7 @@ _MISSING = {
     "rabbit-only": ("confluent_kafka",),
     "no-broker": ("faststream",),
     "no-vault": ("hvac",),
+    "no-unleash": ("UnleashClient",),
 }
 
 

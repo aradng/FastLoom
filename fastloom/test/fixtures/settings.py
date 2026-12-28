@@ -51,6 +51,7 @@ def tc_context[V: BaseModel, T: BaseModel](
     service_settings: T,
     tenant_settings: MutableMapping[str, V] | None = None,
 ) -> "Generator[Configs[BaseModel, BaseModel]]":
+    from fastloom.flags.lifehooks import UnleashHandler
     from fastloom.tenant.settings import Configs
     from fastloom.vault.lifehooks import VaultHandler
 
@@ -58,6 +59,7 @@ def tc_context[V: BaseModel, T: BaseModel](
         patched_settings(service_settings, tenant_settings),
         Configs.unbound(),
         VaultHandler.unbound(),
+        UnleashHandler.unbound(),
     ):
         yield Configs(get_settings_cls(), get_tenant_cls())
 

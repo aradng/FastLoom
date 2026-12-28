@@ -170,7 +170,7 @@ class S(BaseModel):
     MY_REQUIRED: str = Field(default_factory=get_env_or_err("MY_REQUIRED"))
 ```
 
-`ObservabilitySettings.OtelConfig` and `VaultSettings` use the same idiom via `EnvBackend[T]` / `OptionalEnv[T]` / `EnvDefault`.
+`ObservabilitySettings.OtelConfig`, `VaultSettings`, and `UnleashSettings` use the same idiom via `EnvBackend[T]` / `OptionalEnv[T]` / `EnvDefault`.
 
 ## System settings endpoints
 
@@ -188,4 +188,5 @@ These routes are mounted bare on `/` by default so the edge gateway cannot reach
 - [Conventions](conventions.md) — `TC` handle, `BoundSingleton` mechanics.
 - [Tenant](tenant.md) — per-tenant resolution, cache → Mongo → YAML.
 - [Vault](vault.md) — `VaultSettings`, `vault://<path>#<key>` references in `tenants.yaml`, and `VAULT_SECRET_PATH` overlay.
+- [Feature Flags](flags.md) — `UnleashSettings`, `UnleashHandler`, and typed `BaseFlags` / `Flag[T]` / `GlobalFlag[T]` schemas.
 - [Launcher](launcher.md) — when `Configs(...)` is constructed.
