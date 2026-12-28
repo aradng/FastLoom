@@ -5,6 +5,7 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 **Symbols at a glance**
 
 - `fastloom.vault.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True`). Connection/auth fields use `EnvBackend`.
+- `fastloom.vault.VaultSecret` / `VaultBackend` / `VaultDefault` — Pydantic field validators (mirroring `EnvBackend` / `EnvDefault`) that bind individual settings fields to their own Vault KV v2 `path`, `key`, `mount_point`, and `version`, falling back cleanly to `tenants.yaml`, env vars, or defaults when Vault is disabled.
 - `fastloom.vault.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`).
 - `fastloom.vault.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles.
 - `fastloom.vault.DatabaseCredentials` / `StaticDatabaseCredentials` — typed Pydantic models for dynamic and static rotated credentials.
@@ -57,6 +58,45 @@ from fastloom.vault import VaultSettings
 
 class Settings(BaseGeneralSettings, VaultSettings, PostgresSettings): ...
 ```
+
+## Combining `tenants.yaml`, `EnvBackend`, and per-field `VaultSecret`
+
+`tenants.yaml` and Vault work side-by-side: keep non-secret config and local dev values in `tenants.yaml`, overlay a shared KV v2 secret via `VAULT_SECRET_PATH`, and bind individual fields to their own Vault paths with `VaultSecret` + `VaultDefault`:
+
+```python
+from typing import Annotated
+
+from fastloom.settings.general import BaseGeneralSettings
+from fastloom.settings.utils import EnvBackend
+from fastloom.vault import VaultBackend, VaultDefault, VaultSecret, VaultSettings
+
+
+class Settings(BaseGeneralSettings, VaultSettings):
+    # Separate path + custom key; required in prod, falls back to tenants.yaml locally
+    OPENAI_API_KEY: Annotated[
+        str, VaultSecret("shared/llm", key="openai_key")
+    ] = VaultDefault()
+
+    # Separate path, key defaults to field name ("STRIPE_KEY"), explicit fallback
+    STRIPE_KEY: Annotated[str, VaultSecret("billing/stripe")] = VaultDefault(
+        "sk_test_local"
+    )
+
+    # Custom KV v2 mount + pinned version
+    LEGACY_TOKEN: Annotated[
+        str, VaultSecret("app/legacy", key="token", mount_point="kv-legacy", version=2)
+    ] = VaultDefault("")
+
+    # Default VAULT_SECRET_PATH (exact mirror of EnvBackend[T])
+    WEBHOOK_SECRET: VaultBackend[str] = VaultDefault("dev-secret")
+
+    # Composed with EnvBackend (Vault > env > tenants.yaml > default)
+    SHARED_API_KEY: EnvBackend[
+        Annotated[str, VaultSecret("shared/api", key="api_key")]
+    ] = VaultDefault("dev")
+```
+
+Paths are cached per `VaultHandler` instance during validation so multiple fields referencing the same Vault path make a single HTTP request to `vault-agent`.
 
 ## Startup KV v2 secret overlay
 

@@ -14,18 +14,20 @@ from fastloom.vault.settings import VaultSettings
 
 if TYPE_CHECKING or HVAC_INSTALLED:
     import hvac
-    from hvac.exceptions import VaultError
+    from hvac.exceptions import InvalidPath, VaultError
 
 
 class VaultHandler(BoundSingleton):
     enabled: bool = False
     client: hvac.Client
     settings: VaultSettings
+    _secret_cache: dict[tuple[str, str, int | None], dict[str, Any]]
 
     def __init__(self, settings: VaultSettings) -> None:
         super().__init__()
         self.enabled = False
         self.settings = settings
+        self._secret_cache = {}
         if not HVAC_INSTALLED or settings.VAULT_ADDR is None:
             return
         token = self._resolve_token(settings)
@@ -79,6 +81,31 @@ class VaultHandler(BoundSingleton):
         return dict(response["data"]["data"])
 
     @classmethod
+    def read_secret_cached(
+        cls,
+        path: str,
+        *,
+        mount_point: str | None = None,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_mount = (
+            mount_point
+            if mount_point is not None
+            else cls.settings.VAULT_KV_MOUNT
+        )
+        cache_key = (resolved_mount, path, version)
+        if cache_key in cls._secret_cache:
+            return cls._secret_cache[cache_key]
+        try:
+            data = cls.read_secret(
+                path, mount_point=resolved_mount, version=version
+            )
+        except InvalidPath:
+            data = {}
+        cls._secret_cache[cache_key] = data
+        return data
+
+    @classmethod
     def write_secret(
         cls,
         path: str,
@@ -86,15 +113,21 @@ class VaultHandler(BoundSingleton):
         *,
         mount_point: str | None = None,
     ) -> None:
+        resolved_mount = (
+            mount_point
+            if mount_point is not None
+            else cls.settings.VAULT_KV_MOUNT
+        )
         cls.client.secrets.kv.v2.create_or_update_secret(
             path=path,
             secret=dict(secret),
-            mount_point=(
-                mount_point
-                if mount_point is not None
-                else cls.settings.VAULT_KV_MOUNT
-            ),
+            mount_point=resolved_mount,
         )
+        cls._secret_cache = {
+            k: v
+            for k, v in cls._secret_cache.items()
+            if (k[0], k[1]) != (resolved_mount, path)
+        }
 
     @classmethod
     def get_database_credentials(

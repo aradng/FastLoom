@@ -4,12 +4,20 @@ from fastloom.vault.schemas import (
     DatabaseCredentials,
     StaticDatabaseCredentials,
 )
-from fastloom.vault.settings import VaultSettings
+from fastloom.vault.settings import (
+    VaultBackend,
+    VaultDefault,
+    VaultSecret,
+    VaultSettings,
+)
 
 __all__ = [
     "DatabaseCredentials",
     "StaticDatabaseCredentials",
+    "VaultBackend",
     "VaultDatabaseLease",
+    "VaultDefault",
     "VaultHandler",
+    "VaultSecret",
     "VaultSettings",
 ]
