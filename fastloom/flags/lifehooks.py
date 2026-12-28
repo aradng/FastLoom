@@ -70,18 +70,22 @@ class UnleashHandler(BoundSingleton):
     def _build_context(
         cls,
         extra: Mapping[str, Any] | None = None,  # NOTE: Unleash context dict
+        *,
+        use_ambient_context: bool = True,
     ) -> dict[str, Any]:
         ctx: dict[str, Any] = {}
         properties: dict[str, Any] = {}
-        if (claims := Claims.get(None)) is not None:
-            ctx["userId"] = str(claims.id)
-            properties["email"] = claims.email
-            if claims.roles:
-                properties["roles"] = ",".join(claims.roles)
-            if claims.organization is not None:
-                properties["organization"] = str(claims.organization.id)
-        if (tenant := Tenant.get(None)) is not None:
-            properties["tenant"] = tenant
+        if use_ambient_context:
+            if (claims := Claims.get(None)) is not None:
+                ctx["userId"] = str(claims.id)
+                properties["email"] = claims.email
+                if claims.roles:
+                    properties["roles"] = ",".join(claims.roles)
+                if claims.organization is not None:
+                    properties["organization"] = str(claims.organization.id)
+                    properties["organizationName"] = claims.organization.name
+            if (tenant := Tenant.get(None)) is not None:
+                properties["tenant"] = tenant
         if extra is not None:
             for key, value in extra.items():
                 if key == "properties" and isinstance(value, Mapping):
@@ -99,12 +103,15 @@ class UnleashHandler(BoundSingleton):
         *,
         context: Mapping[str, Any] | None = None,
         default: bool = False,
+        use_ambient_context: bool = True,
     ) -> bool:
         if not cls.enabled:
             return default
         return cls.client.is_enabled(
             feature,
-            cls._build_context(context),
+            cls._build_context(
+                context, use_ambient_context=use_ambient_context
+            ),
             fallback_function=lambda _name, _ctx: default,
         )
 
@@ -114,10 +121,16 @@ class UnleashHandler(BoundSingleton):
         feature: str,
         *,
         context: Mapping[str, Any] | None = None,
+        use_ambient_context: bool = True,
     ) -> dict[str, Any]:  # NOTE: Unleash variant payload
         if not cls.enabled:
             return {"name": "disabled", "enabled": False}
-        return cls.client.get_variant(feature, cls._build_context(context))
+        return cls.client.get_variant(
+            feature,
+            cls._build_context(
+                context, use_ambient_context=use_ambient_context
+            ),
+        )
 
     @classmethod
     def close(cls) -> None:

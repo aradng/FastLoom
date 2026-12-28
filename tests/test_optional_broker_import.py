@@ -35,6 +35,7 @@ _MODULES = (
     "fastloom.flags.settings",
     "fastloom.flags.lifehooks",
     "fastloom.flags.depends",
+    "fastloom.flags.schema",
     "fastloom.db.sql.manager",
     "fastloom.db.signals",
     "fastloom.file.signals",
