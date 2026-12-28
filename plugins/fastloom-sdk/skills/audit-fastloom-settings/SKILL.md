@@ -39,7 +39,8 @@ Walk through `settings.py` and `tenants.yaml` and report violations of fastloom 
 - [ ] **No tenant override contains `MONGO_URI`, `MONGO_DATABASE`, `RABBIT_URI`, `REDIS_URL`, or any other infrastructure field.** ❗ Flag each occurrence — databases are shared; partition via the `tenant` field on documents.
 - [ ] Per-tenant blocks only contain snake_case business-domain fields (matching `TenantSettings`).
 - [ ] No field in `tenants.yaml` re-states a `Field(default=...)` value from `settings.py`. ❗ Flag — defaults live in one place.
-- [ ] No secrets (API keys, passwords, JWT signing keys) in the YAML if it's committed. Suggest moving to env vars via `pydantic_env_or_default`.
+- [ ] No secrets (API keys, passwords, JWT signing keys) in the YAML if it's committed. Prefer `vault://` KV refs (with `VaultSettings`), role configs (`POSTGRES_VAULT`, `REDIS_VAULT`, `MONGO_VAULT`, `RABBIT_VAULT`), or `KAFKA_SECURITY` backed by `vault://` refs — or env vars via `OptionalEnv` / `EnvBackend`.
+- [ ] If dynamic Vault roles are used for MongoDB, RabbitMQ, or busy Redis pools, check that `WORKERS_LIFETIME` (in `LauncherSettings`) is set below the dynamic lease TTL and `DEBUG` is `false` in production so Granian rolls workers gracefully before lease expiry.
 
 ### C. `tenants.example.yaml` (if present)
 
