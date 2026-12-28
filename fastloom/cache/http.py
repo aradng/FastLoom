@@ -26,6 +26,7 @@ def setup_http_cache(app: FastAPI, general: BaseModel) -> None:
         return
     settings = get_settings()
     settings.url = str(general.REDIS_URL)
+    settings.max_connections = general.REDIS_MAX_CONNECTIONS
     settings.prefix = f"{Configs[ProjectSettings].general.PROJECT_NAME}:http"
     builder = FastAPIRedis(app).lifespan().caching()
 

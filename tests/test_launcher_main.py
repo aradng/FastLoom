@@ -142,15 +142,16 @@ def test_main_binds_to_the_host_from_the_environment(
         monkeypatch.setenv("APP_HOST", env)
     configs = MagicMock()
     configs.__getitem__.return_value.general = LauncherSettings()
-    run = Mock()
+    granian_cls = MagicMock()
     monkeypatch.setattr(launcher_main, "Configs", configs)
     monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
     monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())
-    monkeypatch.setattr(launcher_main.uvicorn, "run", run)
+    monkeypatch.setattr(launcher_main, "Granian", granian_cls)
 
     launcher_main.main()
 
-    assert run.call_args.kwargs["host"] == host
+    assert granian_cls.call_args.kwargs["address"] == host
+    granian_cls.return_value.serve.assert_called_once_with()
 
 
 def test_public_subapp_isolates_internal_routes_and_shares_overrides(

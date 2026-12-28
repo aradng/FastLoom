@@ -24,7 +24,7 @@ def setup_logging(settings: LoggingSettings):
     app_logger = logging.getLogger(settings.PROJECT_NAME)
     app_logger.setLevel(settings.LOG_LEVEL)
 
-    logging.getLogger("uvicorn.access").addFilter(
+    logging.getLogger("granian.access").addFilter(
         EndpointFilter(settings.LOGGING_EXCLUDED_ENDPOINTS)
     )
     logging.getLogger("faststream.access.rabbit").addFilter(

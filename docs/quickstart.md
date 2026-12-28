@@ -6,7 +6,7 @@ A Fastloom service is a Python project with three well-known files at its root:
 - `app.py` — declares an `app: fastloom.launcher.schemas.App` instance.
 - `tenants.yaml` — provides defaults under a `default:` key, plus optional per-tenant overrides.
 
-The launcher imports these three files dynamically from the current working directory at startup. The CLI entrypoint `launch` (registered in `pyproject.toml`) runs uvicorn against `fastloom.launcher.main:app` with `factory=True`.
+The launcher imports these three files dynamically from the current working directory at startup. The CLI entrypoint `launch` (registered in `pyproject.toml`) runs the ASGI server against `fastloom.launcher.main:app` in factory mode.
 
 ## 1. Install
 
@@ -16,7 +16,7 @@ Add fastloom with only the extras you actually need:
 uv add "fastloom[fastapi,mongo,rabbit,redis,mcp]"
 ```
 
-Available extras: `fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test` (`httpx2` is included as a core dependency).
+Available extras: `rabbit`, `kafka`, `mongo`, `redis`, `celery`, `requests`, `openai`, `mcp`, `policy`, plus dev groups `dev` and `test` (`fastapi`, the ASGI server, and `httpx2` are included as core dependencies; `fastapi` and `httpx` remain as no-op aliases).
 
 ## 2. `settings.py`
 
@@ -115,11 +115,8 @@ Route triples are `(router, prefix, openapi_tag)`, mounted under `FastAPISetting
 ## 5. Run it
 
 ```bash
-# dev (uvicorn --reload when LauncherSettings.DEBUG=true); binds APP_HOST:APP_PORT
+# dev (enables live reload when LauncherSettings.DEBUG=true); binds APP_HOST:APP_PORT
 launch
-
-# or directly, where --host/--port replace APP_HOST/APP_PORT
-uvicorn fastloom.launcher.main:app --factory --host 0.0.0.0 --port 8000
 ```
 
 Once running:

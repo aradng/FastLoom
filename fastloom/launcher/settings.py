@@ -1,4 +1,5 @@
-from pydantic import BaseModel
+from granian.constants import HTTPModes, Loops
+from pydantic import BaseModel, Field
 
 from fastloom.settings.utils import EnvBackend, EnvDefault
 
@@ -9,3 +10,9 @@ class LauncherSettings(BaseModel):
     DEBUG: bool = True
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False
+    LOOP: Loops = Loops.auto
+    HTTP_MODE: HTTPModes = HTTPModes.auto
+    BACKLOG: int = Field(default=1024, ge=128)
+    BACKPRESSURE: int | None = Field(default=None, ge=1)
+    ACCESS_LOG: bool = False
+    RESPAWN_FAILED_WORKERS: bool = False
