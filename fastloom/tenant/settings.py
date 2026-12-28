@@ -174,15 +174,17 @@ class Configs(BoundSingleton, Generic[T, V]):
             HVAC_INSTALLED and issubclass(self.service_cls, VaultSettings)
         ):
             return {}
-        vault_settings = load_settings(VaultSettings, defaults_only=True)[
-            DEFAULT_CONFIG_KEY
-        ]
+        vault_settings = load_settings(
+            VaultSettings, defaults_only=True, resolve_vault=False
+        )[DEFAULT_CONFIG_KEY]
         VaultHandler(vault_settings)
         if (
             VaultHandler.enabled
             and vault_settings.VAULT_SECRET_PATH is not None
         ):
-            return VaultHandler.read_secret(vault_settings.VAULT_SECRET_PATH)
+            return VaultHandler.read_secret_cached(
+                vault_settings.VAULT_SECRET_PATH
+            )
         return {}
 
     def _load_settings_yaml(

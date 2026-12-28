@@ -102,6 +102,7 @@ def load_settings[T: BaseModel](
     config_stream: Path | ReadableText | str | None = None,
     defaults_only: bool = False,
     extra_defaults: Mapping[str, Any] | None = None,
+    resolve_vault: bool = True,
 ) -> MutableMapping[str, T]:
     config_stream = config_stream or (Path.cwd() / TENANT_FILE_NAME)
     _loaded_configs: dict[str, Any]
@@ -122,6 +123,11 @@ def load_settings[T: BaseModel](
     )
     if extra_defaults:
         _default_config = _default_config | dict(extra_defaults)
+    if resolve_vault:
+        from fastloom.vault.lifehooks import resolve_vault_refs
+
+        _default_config = resolve_vault_refs(_default_config)
+        _loaded_configs = resolve_vault_refs(_loaded_configs)
     if defaults_only:
         return {
             DEFAULT_CONFIG_KEY: settings_cls.model_validate(

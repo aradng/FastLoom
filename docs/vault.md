@@ -5,8 +5,8 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 **Symbols at a glance**
 
 - `fastloom.vault.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True`). Connection/auth fields use `EnvBackend`.
-- `fastloom.vault.VaultSecret` / `VaultBackend` / `VaultDefault` — Pydantic field validators (mirroring `EnvBackend` / `EnvDefault`) that bind individual settings fields to their own Vault KV v2 `path`, `key`, `mount_point`, and `version`, falling back cleanly to `tenants.yaml`, env vars, or defaults when Vault is disabled.
-- `fastloom.vault.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`).
+- `fastloom.vault.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `read_secret_cached()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and auth fails; stays disabled silently when `VAULT_ADDR` is unset.
+- `fastloom.vault.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`) references in `tenants.yaml`, cached per path.
 - `fastloom.vault.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles.
 - `fastloom.vault.DatabaseCredentials` / `StaticDatabaseCredentials` — typed Pydantic models for dynamic and static rotated credentials.
 
@@ -36,17 +36,10 @@ listener "tcp" {
 }
 ```
 
-Point the service at the sidecar with no token in the app container:
+Add the extra and inherit `VaultSettings` in `settings.py`—no Vault paths live in Python code:
 
 ```bash
 uv add "fastloom[vault]"
-```
-
-```yaml
-# tenants.yaml (or VAULT_ADDR env var)
-default:
-  VAULT_ADDR: http://vault-agent:8200
-  VAULT_SECRET_PATH: assistant/prod
 ```
 
 ```python
@@ -56,53 +49,25 @@ from fastloom.settings.general import BaseGeneralSettings
 from fastloom.vault import VaultSettings
 
 
-class Settings(BaseGeneralSettings, VaultSettings, PostgresSettings): ...
+class Settings(BaseGeneralSettings, VaultSettings, PostgresSettings):
+    OPENAI_KEY: str
 ```
 
-## Combining `tenants.yaml`, `EnvBackend`, and per-field `VaultSecret`
+## Referencing secrets in `tenants.yaml`
 
-`tenants.yaml` and Vault work side-by-side: keep non-secret config and local dev values in `tenants.yaml`, overlay a shared KV v2 secret via `VAULT_SECRET_PATH`, and bind individual fields to their own Vault paths with `VaultSecret` + `VaultDefault`:
+Keep non-secret config in `tenants.yaml` and point any secret value at its own Vault KV v2 path using `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`). Paths are cached per `VaultHandler` instance so multiple keys on the same path make a single request to `vault-agent`.
 
-```python
-from typing import Annotated
-
-from fastloom.settings.general import BaseGeneralSettings
-from fastloom.settings.utils import EnvBackend
-from fastloom.vault import VaultBackend, VaultDefault, VaultSecret, VaultSettings
-
-
-class Settings(BaseGeneralSettings, VaultSettings):
-    # Separate path + custom key; required in prod, falls back to tenants.yaml locally
-    OPENAI_API_KEY: Annotated[
-        str, VaultSecret("shared/llm", key="openai_key")
-    ] = VaultDefault()
-
-    # Separate path, key defaults to field name ("STRIPE_KEY"), explicit fallback
-    STRIPE_KEY: Annotated[str, VaultSecret("billing/stripe")] = VaultDefault(
-        "sk_test_local"
-    )
-
-    # Custom KV v2 mount + pinned version
-    LEGACY_TOKEN: Annotated[
-        str, VaultSecret("app/legacy", key="token", mount_point="kv-legacy", version=2)
-    ] = VaultDefault("")
-
-    # Default VAULT_SECRET_PATH (exact mirror of EnvBackend[T])
-    WEBHOOK_SECRET: VaultBackend[str] = VaultDefault("dev-secret")
-
-    # Composed with EnvBackend (Vault > env > tenants.yaml > default)
-    SHARED_API_KEY: EnvBackend[
-        Annotated[str, VaultSecret("shared/api", key="api_key")]
-    ] = VaultDefault("dev")
+```yaml
+# tenants.yaml (prod)
+default:
+  VAULT_ADDR: http://assistant-vault-agent:8200
+  VAULT_SECRET_PATH: assistant/prod            # optional bulk KV overlay
+  OPENAI_KEY: vault://shared/llm/prod#openai
+  CLICKHOUSE_DSN: vault://shared/clickhouse/prod#dsn
+  LEGACY_TOKEN: vault://app/legacy?mount=kv-legacy&version=2#token
 ```
 
-Paths are cached per `VaultHandler` instance during validation so multiple fields referencing the same Vault path make a single HTTP request to `vault-agent`.
-
-## Startup KV v2 secret overlay
-
-When `Settings` inherits `VaultSettings`, `Configs` initializes `VaultHandler` before validating service settings. If `VAULT_SECRET_PATH` is set and Vault authenticates, `Configs` reads that KV v2 secret and overlays its keys onto the `default:` block from `tenants.yaml` before validating `Settings` and per-tenant overrides.
-
-When `VAULT_ADDR` is unset (e.g. local development), `VaultHandler.enabled` stays `False` and `Configs` reads `tenants.yaml` as usual.
+In local development, omit `VAULT_ADDR` and put plain values in `tenants.yaml`—`VaultHandler.enabled` stays `False` and `tenants.yaml` loads normally.
 
 ## Dynamic & static rotatable Postgres credentials
 
@@ -110,7 +75,7 @@ Set `POSTGRES_VAULT_ROLE` (and optionally `POSTGRES_VAULT_STATIC: true` for stat
 
 ```yaml
 default:
-  VAULT_ADDR: http://vault-agent:8200
+  VAULT_ADDR: http://assistant-vault-agent:8200
   POSTGRES_DSN: postgresql+asyncpg://postgres-prod.query.consul:5432/assistant
   POSTGRES_VAULT_ROLE: postgres-assistant-prod
 ```
@@ -120,7 +85,11 @@ default:
 Minimum Vault ACL policy for a service using KV v2 + dynamic Postgres creds:
 
 ```hcl
-path "secret/data/assistant/*" {
+path "secret/data/assistant/prod" {
+  capabilities = ["read"]
+}
+
+path "secret/data/shared/clickhouse/prod" {
   capabilities = ["read"]
 }
 
