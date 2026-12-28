@@ -5,7 +5,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from hvac.exceptions import Forbidden
+from hvac.exceptions import Forbidden, InvalidRequest
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.util import greenlet_spawn
@@ -214,6 +214,7 @@ def test_vault_handler_disabled_and_unbound_methods() -> None:
         lambda: VaultHandler.get_database_credentials("r"),
         lambda: VaultHandler.get_static_database_credentials("r"),
         lambda: VaultHandler.renew_lease("l1"),
+        lambda: VaultHandler.is_lease_valid("l1"),
         lambda: VaultHandler.revoke_lease("l1"),
     ):
         with pytest.raises(RuntimeError, match="Vault is not enabled"):
@@ -907,7 +908,7 @@ async def test_pg_manager_lifespan_teardown_and_dispose_error() -> None:
         assert events == ["dispose:fail", "revoke:lease-3"]
 
 
-async def test_vault_database_lease_refresh_after_auth_failure(
+async def test_vault_database_lease_refresh_if_invalid(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     now = [1000.0]
@@ -929,7 +930,6 @@ async def test_vault_database_lease_refresh_after_auth_failure(
                 "lease_duration": 7200,
                 "renewable": True,
             },
-            RuntimeError("vault unreachable"),
             {
                 "data": {"username": "u3", "password": "p3"},
                 "lease_id": "l3",
@@ -945,25 +945,39 @@ async def test_vault_database_lease_refresh_after_auth_failure(
         )
         lease = VaultDatabaseLease("pg-role")
 
-        assert lease.refresh_after_auth_failure("u1", "p1") == ("u2", "p2")
-        # Stale (u1, p1) caller reuses already-rotated (u2, p2) via CAS
-        assert lease.refresh_after_auth_failure("u1", "p1") == ("u2", "p2")
-        assert client.secrets.database.generate_credentials.call_count == 2
+        # Lease still valid in Vault (200) -> does NOT mint new creds
+        client.sys.read_lease.return_value = {
+            "data": {"id": "l1", "ttl": 7000}
+        }
+        assert VaultHandler.is_lease_valid("l1") is True
+        assert lease.refresh_if_invalid("u1", "p1") is None
+        assert client.secrets.database.generate_credentials.call_count == 1
 
-        # Repeated failure on (u2, p2) inside cooldown does not hammer Vault
+        # Inside cooldown -> skips Vault lookup altogether
         now[0] = 1010.0
-        assert lease.refresh_after_auth_failure("u2", "p2") is None
+        assert lease.refresh_if_invalid("u1", "p1") is None
+        assert client.sys.read_lease.call_count == 2
+
+        # After cooldown, Vault reports invalid lease -> rotates u1 -> u2
+        now[0] = 1031.0
+        client.sys.read_lease.side_effect = InvalidRequest("invalid lease")
+        assert lease.refresh_if_invalid("u1", "p1") == ("u2", "p2")
+        # Stale (u1, p1) caller reuses already-rotated (u2, p2) via CAS
+        assert lease.refresh_if_invalid("u1", "p1") == ("u2", "p2")
         assert client.secrets.database.generate_credentials.call_count == 2
 
-        # After cooldown, Vault error logs warning and returns None
-        now[0] = 1031.0
-        with caplog.at_level("WARNING"):
-            assert lease.refresh_after_auth_failure("u2", "p2") is None
-        assert "auth failure failed" in caplog.text
-
-        # Next cooldown refreshes; revoked l1 was dropped from _prior_leases
+        # Vault lookup failure (e.g. network/403) logs warning & returns None
         now[0] = 1062.0
-        assert lease.refresh_after_auth_failure("u2", "p2") == ("u3", "p3")
+        client.sys.read_lease.side_effect = RuntimeError("vault unreachable")
+        with caplog.at_level("WARNING"):
+            assert lease.refresh_if_invalid("u2", "p2") is None
+        assert "verification/refresh failed" in caplog.text
+        assert client.secrets.database.generate_credentials.call_count == 2
+
+        # Next cooldown refreshes; revoked l1/l2 dropped from _prior_leases
+        now[0] = 1093.0
+        client.sys.read_lease.side_effect = InvalidRequest("invalid lease")
+        assert lease.refresh_if_invalid("u2", "p2") == ("u3", "p3")
         revoked: list[str] = []
         client.sys.revoke_lease.side_effect = lambda lease_id: revoked.append(
             lease_id
@@ -972,7 +986,7 @@ async def test_vault_database_lease_refresh_after_auth_failure(
         assert revoked == ["l3"]
 
 
-def test_vault_database_lease_static_auth_failure_skips_unchanged() -> None:
+def test_vault_database_lease_static_refresh_if_invalid() -> None:
     now = [1000.0]
     with (
         patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
@@ -1012,18 +1026,13 @@ def test_vault_database_lease_static_auth_failure_skips_unchanged() -> None:
             )
         )
         lease = VaultDatabaseLease("pg-static", static=True)
-        assert lease.refresh_after_auth_failure("su", "sp1") is None
+        assert lease.refresh_if_invalid("su", "sp1") is None
         now[0] = 1011.0
-        assert lease.refresh_after_auth_failure("su", "sp1") == ("su", "sp2")
+        assert lease.refresh_if_invalid("su", "sp1") == ("su", "sp2")
+        client.sys.read_lease.assert_not_called()
 
 
-async def test_pg_manager_retries_once_on_auth_failure() -> None:
-    class ProtocolViolationError(Exception):
-        pass
-
-    class InvalidPasswordError(Exception):
-        sqlstate = "28P01"
-
+async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
     settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
         POSTGRES_VAULT_ROLE="pg-role",
@@ -1047,12 +1056,6 @@ async def test_pg_manager_retries_once_on_auth_failure() -> None:
                 "lease_duration": 7200,
                 "renewable": True,
             },
-            {
-                "data": {"username": "u3", "password": "p3"},
-                "lease_id": "l3",
-                "lease_duration": 7200,
-                "renewable": True,
-            },
         ]
         VaultHandler(
             VaultSettings(
@@ -1068,29 +1071,8 @@ async def test_pg_manager_retries_once_on_auth_failure() -> None:
                     ).do_connect
                 )
             )
-            live_conn = object()
-            # 1) PgBouncer SASL auth failure -> rotates u1 -> u2 and retries
-            with patch.object(
-                mgr.engine.sync_engine.dialect,
-                "connect",
-                side_effect=[
-                    ProtocolViolationError("SASL authentication failed"),
-                    live_conn,
-                ],
-            ) as mock_connect:
-                cparams: dict[str, str] = {}
-                got = await greenlet_spawn(
-                    do_connect_fn,
-                    mgr.engine.sync_engine.dialect,
-                    MagicMock(),
-                    (),
-                    cparams,
-                )
-            assert got is live_conn
-            assert cparams == {"user": "u2", "password": "p2"}
-            assert mock_connect.call_count == 2
-
-            # 2) Non-auth error -> re-raises immediately, does not touch Vault
+            # 1) DB outage while Vault lease is valid -> re-raises, no mint
+            client.sys.read_lease.return_value = {"data": {"id": "l1"}}
             with (
                 patch.object(
                     mgr.engine.sync_engine.dialect,
@@ -1106,35 +1088,37 @@ async def test_pg_manager_retries_once_on_auth_failure() -> None:
                     (),
                     {},
                 )
-            assert client.secrets.database.generate_credentials.call_count == 2
+            assert client.secrets.database.generate_credentials.call_count == 1
 
-            # 3) Direct PG SQLSTATE 28P01 after cooldown -> rotates u2 -> u3
+            # 2) Revoked lease after cooldown -> rotates u1 -> u2 and succeeds
             now[0] = 1031.0
-            live_conn_2 = object()
+            client.sys.read_lease.side_effect = InvalidRequest("invalid lease")
+            live_conn = object()
             with patch.object(
                 mgr.engine.sync_engine.dialect,
                 "connect",
-                side_effect=[InvalidPasswordError("bad pw"), live_conn_2],
-            ):
-                cparams2: dict[str, str] = {}
-                got2 = await greenlet_spawn(
+                side_effect=[RuntimeError("any driver error"), live_conn],
+            ) as mock_connect:
+                cparams: dict[str, str] = {}
+                got = await greenlet_spawn(
                     do_connect_fn,
                     mgr.engine.sync_engine.dialect,
                     MagicMock(),
                     (),
-                    cparams2,
+                    cparams,
                 )
-            assert got2 is live_conn_2
-            assert cparams2 == {"user": "u3", "password": "p3"}
+            assert got is live_conn
+            assert cparams == {"user": "u2", "password": "p2"}
+            assert mock_connect.call_count == 2
 
-            # 4) Auth error inside cooldown -> re-raises without hitting Vault
+            # 3) Connect error inside cooldown -> re-raises without Vault call
             with (
                 patch.object(
                     mgr.engine.sync_engine.dialect,
                     "connect",
-                    side_effect=InvalidPasswordError("still broken"),
+                    side_effect=RuntimeError("still broken"),
                 ),
-                pytest.raises(InvalidPasswordError, match="still broken"),
+                pytest.raises(RuntimeError, match="still broken"),
             ):
                 await greenlet_spawn(
                     do_connect_fn,
@@ -1143,4 +1127,4 @@ async def test_pg_manager_retries_once_on_auth_failure() -> None:
                     (),
                     {},
                 )
-            assert client.secrets.database.generate_credentials.call_count == 3
+            assert client.secrets.database.generate_credentials.call_count == 2

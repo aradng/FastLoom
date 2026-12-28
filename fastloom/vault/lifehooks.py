@@ -17,7 +17,7 @@ from fastloom.vault.settings import VaultSettings
 
 if TYPE_CHECKING or HVAC_INSTALLED:
     import hvac
-    from hvac.exceptions import Forbidden
+    from hvac.exceptions import Forbidden, InvalidRequest
 
 
 class VaultHandler(BoundSingleton):
@@ -221,6 +221,14 @@ class VaultHandler(BoundSingleton):
             )
         )
         return VaultLease.model_validate(response)
+
+    @classmethod
+    def is_lease_valid(cls, lease_id: str) -> bool:
+        try:
+            cls._call(lambda client: client.sys.read_lease(lease_id=lease_id))
+        except InvalidRequest:
+            return False
+        return True
 
     @classmethod
     def revoke_lease(cls, lease_id: str) -> None:

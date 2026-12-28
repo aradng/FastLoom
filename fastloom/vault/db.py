@@ -132,7 +132,7 @@ class VaultDatabaseLease:
                     raise
             return self._creds.username, self._creds.password
 
-    def refresh_after_auth_failure(
+    def refresh_if_invalid(
         self, failed_username: str, failed_password: str
     ) -> tuple[str, str] | None:
         with self._lock:
@@ -155,6 +155,10 @@ class VaultDatabaseLease:
                         )
                     )
                 else:
+                    if isinstance(
+                        self._creds, DatabaseCredentials
+                    ) and VaultHandler.is_lease_valid(self._creds.lease_id):
+                        return None
                     self._record_dynamic(
                         VaultHandler.get_database_credentials(
                             self.role, mount_point=self.mount_point
@@ -163,8 +167,7 @@ class VaultDatabaseLease:
                     )
             except Exception:
                 logger.warning(
-                    "Vault credential refresh after auth failure failed "
-                    "for role %s",
+                    "Vault credential verification/refresh failed for role %s",
                     self.role,
                     exc_info=True,
                 )
