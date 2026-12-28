@@ -17,7 +17,7 @@ from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
 from fastloom.db.sql.lifehooks import pg_lifespan
 from fastloom.db.sql.settings import PostgresSettings
-from fastloom.extras import POSTGRES_INSTALLED, UNLEASH_INSTALLED
+from fastloom.extras import POSTGRES_INSTALLED
 from fastloom.flags.lifehooks import unleash_lifespan
 from fastloom.flags.settings import UnleashSettings
 from fastloom.i18n.depends import get_language
@@ -69,9 +69,7 @@ def _lifespans(service_app: Any) -> list[Any]:
         Configs[PostgresSettings].general, PostgresSettings
     ):
         lifespans.append(pg_lifespan)
-    if UNLEASH_INSTALLED and isinstance(
-        Configs[UnleashSettings].general, UnleashSettings
-    ):
+    if isinstance(Configs[UnleashSettings].general, UnleashSettings):
         lifespans.append(unleash_lifespan)
     if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)

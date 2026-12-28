@@ -43,7 +43,7 @@ CI (`.github/workflows/ci.yaml`) runs prek on every PR and publishes to PyPI on 
 
 A consuming service has two well-known top-level modules that the launcher imports dynamically via `importlib`:
 
-- `settings.py` must expose a `Settings` class (and optionally `TenantSettings`). These are pydantic models that mix in the capability settings the service needs (e.g. `MongoSettings`, `PostgresSettings`, `VaultSettings`, `RabbitmqSettings`, `RedisSettings`, `IAMSettings`, `MCPSettings`, `ObservabilitySettings`, `FastAPISettings`, `LauncherSettings`).
+- `settings.py` must expose a `Settings` class (and optionally `TenantSettings`). These are pydantic models that mix in the capability settings the service needs (e.g. `MongoSettings`, `PostgresSettings`, `VaultSettings`, `UnleashSettings`, `RabbitmqSettings`, `RedisSettings`, `IAMSettings`, `MCPSettings`, `ObservabilitySettings`, `FastAPISettings`, `LauncherSettings`).
 - `app.py` must expose an `app: fastloom.launcher.schemas.App` instance declaring `routes`, `internal_routes`, `models_module` (auto-discovered Beanie documents), `signals_module`, `healthchecks`, `mounts`, `lifespan_fn`, `exception_handlers`, and `additional_instruments`.
 
 `fastloom.launcher.main:app` is the FastAPI factory (`launch` runs the ASGI server against it in factory mode). Startup order, enforced in `main.py`, is **load-bearing**: Rabbit subscriber initializes before `InitMonitoring` so that aio-pika instrumentation can attach; `monitor.instrument(...)` runs **after** all middlewares/routes are loaded and before mounting `public_app`/`internal_app` on the outer root app; `iter_route_contexts(...)` eagerly compiles included route contexts at startup; MCP and the broker each contribute their own lifespan that's combined via `combine_lifespans()` (LIFO entry/exit, merged dict results).
@@ -56,7 +56,7 @@ When extending behavior that touches settings, prefer adding a new capability mi
 
 ### Optional-dependency import pattern
 
-The library has many optional extras (`mongo`, `postgres`, `vault`, `rabbit`, `kafka`, `redis`, `mcp`, `openai`, …). Modules that depend on an extra use this exact pattern so type-checkers see the real symbol while runtime falls back gracefully:
+The library has many optional extras (`mongo`, `postgres`, `vault`, `unleash`, `rabbit`, `kafka`, `redis`, `mcp`, `openai`, …). Modules that depend on an extra use this exact pattern so type-checkers see the real symbol while runtime falls back gracefully:
 
 ```python
 if TYPE_CHECKING:

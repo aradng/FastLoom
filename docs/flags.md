@@ -4,9 +4,9 @@ Fastloom integrates [Unleash](https://www.getunleash.io/) (`UnleashClient >= 7`,
 
 **Symbols at a glance**
 
-- `fastloom.flags.UnleashSettings` — `UNLEASH_URL`, `UNLEASH_API_TOKEN` (env-backed), `UNLEASH_APP_NAME`, `UNLEASH_MODE` (`polling` | `streaming`), `UNLEASH_REFRESH_INTERVAL`, `UNLEASH_METRICS_INTERVAL`, `UNLEASH_METRICS_DISABLED`, `UNLEASH_PROJECT_NAME`, `UNLEASH_ENABLED`.
-- `fastloom.flags.UnleashHandler` — `BoundSingleton` initialized/destroyed by the launcher lifespan whenever `Settings` inherits `UnleashSettings`.
-- `fastloom.flags.require_feature` — FastAPI dependency that raises `HTTPException` when a flag is off.
+- `fastloom.flags.settings.UnleashSettings` / `UnleashMode` — `UNLEASH_URL`, `UNLEASH_API_TOKEN` (env-backed, redacted in `repr`), `UNLEASH_APP_NAME`, `UNLEASH_MODE` (`polling` | `streaming`), `UNLEASH_REFRESH_INTERVAL` (`15`s), `UNLEASH_METRICS_INTERVAL` (`60`s), `UNLEASH_METRICS_DISABLED` (`False`), `UNLEASH_PROJECT_NAME` (polling mode only), `UNLEASH_ENABLED` (`True`).
+- `fastloom.flags.lifehooks.UnleashHandler` / `unleash_lifespan` — `BoundSingleton` composed into the launcher lifespan whenever `Settings` inherits `UnleashSettings`, with `lifespan()` and `app_lifespan()` helpers for standalone workers/tests.
+- `fastloom.flags.depends.require_feature` — FastAPI dependency that raises `HTTPException` when a flag is off.
 
 ## Setup
 
@@ -16,14 +16,14 @@ uv add "fastloom[unleash]"
 
 ```python
 # settings.py
-from fastloom.flags import UnleashSettings
+from fastloom.flags.settings import UnleashSettings
 from fastloom.settings.general import BaseGeneralSettings
 
 
 class Settings(BaseGeneralSettings, UnleashSettings): ...
 ```
 
-When `UNLEASH_APP_NAME` is omitted, Fastloom falls back to `PROJECT_NAME`.
+When `UNLEASH_APP_NAME` is omitted, Fastloom falls back to `PROJECT_NAME`. In local development, set `UNLEASH_ENABLED: false` to omit `UNLEASH_URL` and return defaults everywhere.
 
 ## Checking flags
 
@@ -31,7 +31,9 @@ When `UNLEASH_APP_NAME` is omitted, Fastloom falls back to `PROJECT_NAME`.
 
 ```python
 from fastapi import APIRouter, Depends
-from fastloom.flags import UnleashHandler, require_feature
+
+from fastloom.flags.depends import require_feature
+from fastloom.flags.lifehooks import UnleashHandler
 
 router = APIRouter()
 
@@ -42,4 +44,4 @@ async def beta():
         ...
 ```
 
-When Unleash is disabled (`UNLEASH_ENABLED=False`) or unbound (e.g. unit tests), `is_enabled(...)` returns `default` (`False`).
+When Unleash is disabled (`UNLEASH_ENABLED=False`) or unbound (e.g. unit tests), `is_enabled(...)` returns `default` (`False`) and `get_variant(...)` returns `{"name": "disabled", "enabled": False}`.

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Self
 
 from fastapi import FastAPI
+from starlette.types import Lifespan
 
 from fastloom.auth import Claims
 from fastloom.extras import UNLEASH_INSTALLED
@@ -33,10 +34,15 @@ class UnleashHandler(BoundSingleton):
         *,
         app_name: str | None = None,
     ) -> None:
-        super().__init__()
         self.enabled = False
-        if not UNLEASH_INSTALLED or not settings.UNLEASH_ENABLED:
+        if not settings.UNLEASH_ENABLED:
+            super().__init__()
             return
+        if not UNLEASH_INSTALLED:
+            raise RuntimeError(
+                "UNLEASH_ENABLED is True but UnleashClient is not installed; "
+                "install fastloom[unleash]"
+            )
         mode = (
             StreamingOptions()
             if settings.UNLEASH_MODE == UnleashMode.STREAMING
@@ -45,22 +51,25 @@ class UnleashHandler(BoundSingleton):
                 project_name=settings.UNLEASH_PROJECT_NAME,
             )
         )
-        self.client = UnleashClient(
+        client = UnleashClient(
             url=str(settings.UNLEASH_URL),
             app_name=settings.UNLEASH_APP_NAME or app_name or "fastloom",
-            api_key=settings.UNLEASH_API_TOKEN or None,
+            api_key=settings.UNLEASH_API_TOKEN,
             mode=mode,
             metrics=MetricsOptions(
                 interval=settings.UNLEASH_METRICS_INTERVAL,
                 disabled=settings.UNLEASH_METRICS_DISABLED,
             ),
         )
-        self.client.initialize_client()
+        client.initialize_client()
+        self.client = client
         self.enabled = True
+        super().__init__()
 
     @classmethod
     def _build_context(
-        cls, extra: Mapping[str, Any] | None = None
+        cls,
+        extra: Mapping[str, Any] | None = None,  # NOTE: Unleash context dict
     ) -> dict[str, Any]:
         ctx: dict[str, Any] = {}
         properties: dict[str, Any] = {}
@@ -91,7 +100,7 @@ class UnleashHandler(BoundSingleton):
         context: Mapping[str, Any] | None = None,
         default: bool = False,
     ) -> bool:
-        if cls._self is None or not cls.enabled:
+        if not cls.enabled:
             return default
         return cls.client.is_enabled(
             feature,
@@ -105,16 +114,19 @@ class UnleashHandler(BoundSingleton):
         feature: str,
         *,
         context: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        if cls._self is None or not cls.enabled:
+    ) -> dict[str, Any]:  # NOTE: Unleash variant payload
+        if not cls.enabled:
             return {"name": "disabled", "enabled": False}
         return cls.client.get_variant(feature, cls._build_context(context))
 
     @classmethod
     def close(cls) -> None:
-        if cls._self is not None and cls.enabled:
-            cls.client.destroy()
-            cls.unbind()
+        if cls._self is not None:
+            try:
+                if cls.enabled:
+                    cls.client.destroy()
+            finally:
+                cls.unbind()
 
     @classmethod
     @asynccontextmanager
@@ -129,6 +141,20 @@ class UnleashHandler(BoundSingleton):
             yield instance
         finally:
             cls.close()
+
+    @classmethod
+    def app_lifespan(
+        cls,
+        settings: UnleashSettings,
+        *,
+        app_name: str | None = None,
+    ) -> Lifespan[Any]:
+        @asynccontextmanager
+        async def _lifespan(_app: Any) -> AsyncGenerator[None]:
+            async with cls.lifespan(settings, app_name=app_name):
+                yield
+
+        return _lifespan
 
 
 @asynccontextmanager
