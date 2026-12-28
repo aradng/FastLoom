@@ -6,7 +6,10 @@ from typing import TYPE_CHECKING, Any
 
 from fastloom.extras import HVAC_INSTALLED
 from fastloom.meta import BoundSingleton
-from fastloom.vault.schemas import DatabaseCredentials
+from fastloom.vault.schemas import (
+    DatabaseCredentials,
+    StaticDatabaseCredentials,
+)
 from fastloom.vault.settings import VaultSettings
 
 if TYPE_CHECKING or HVAC_INSTALLED:
@@ -25,23 +28,36 @@ class VaultHandler(BoundSingleton):
         self.settings = settings
         if not HVAC_INSTALLED or settings.VAULT_ADDR is None:
             return
+        token = self._resolve_token(settings)
         self.client = hvac.Client(
             url=str(settings.VAULT_ADDR),
-            token=settings.VAULT_TOKEN,
+            token=token,
             namespace=settings.VAULT_NAMESPACE,
             verify=settings.VAULT_VERIFY,
         )
         with suppress(VaultError, OSError):
-            if (
-                settings.VAULT_TOKEN is None
-                and settings.VAULT_ROLE_ID is not None
-            ):
+            if token is None and settings.VAULT_ROLE_ID is not None:
                 self.client.auth.approle.login(
                     role_id=settings.VAULT_ROLE_ID,
                     secret_id=settings.VAULT_SECRET_ID,
                     mount_point=settings.VAULT_APPROLE_MOUNT,
                 )
-            self.enabled = bool(self.client.is_authenticated())
+            # NOTE: lookup_self() sends the HTTP request even when token is
+            # None, so Vault Agent api_proxy (use_auto_auth_token = "force")
+            # authenticates without any token in the application process.
+            self.client.auth.token.lookup_self()
+            self.enabled = True
+
+    @staticmethod
+    def _resolve_token(settings: VaultSettings) -> str | None:
+        if settings.VAULT_TOKEN is not None:
+            return settings.VAULT_TOKEN
+        if settings.VAULT_TOKEN_FILE is not None:
+            with suppress(OSError):
+                token = settings.VAULT_TOKEN_FILE.read_text().strip()
+                if token:
+                    return token
+        return None
 
     @classmethod
     def read_secret(
@@ -104,9 +120,36 @@ class VaultHandler(BoundSingleton):
         )
 
     @classmethod
+    def get_static_database_credentials(
+        cls,
+        role: str,
+        *,
+        mount_point: str | None = None,
+    ) -> StaticDatabaseCredentials:
+        response = cls.client.secrets.database.get_static_credentials(
+            name=role,
+            mount_point=(
+                mount_point
+                if mount_point is not None
+                else cls.settings.VAULT_DB_MOUNT
+            ),
+        )
+        data = response["data"]
+        return StaticDatabaseCredentials(
+            username=data["username"],
+            password=data["password"],
+            rotation_period=data["rotation_period"],
+            ttl=data["ttl"],
+        )
+
+    @classmethod
     def renew_lease(
         cls, lease_id: str, *, increment: int | None = None
     ) -> dict[str, Any]:
         return dict(
             cls.client.sys.renew_lease(lease_id=lease_id, increment=increment)
         )
+
+    @classmethod
+    def revoke_lease(cls, lease_id: str) -> None:
+        cls.client.sys.revoke_lease(lease_id=lease_id)

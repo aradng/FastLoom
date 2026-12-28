@@ -13,8 +13,11 @@ from starlette.types import Lifespan
 from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
+from fastloom.vault.db import VaultDatabaseLease
+from fastloom.vault.lifehooks import VaultHandler
 
 if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
+    from sqlalchemy import event
     from sqlalchemy.ext.asyncio import (
         AsyncEngine,
         AsyncSession,
@@ -55,6 +58,9 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     def instrument(self) -> None:
         self._instrument()
 
+    def start(self) -> None:
+        return None
+
     @classmethod
     async def close(cls) -> None:
         if cls._self is not None:
@@ -65,6 +71,7 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     @asynccontextmanager
     async def lifespan(cls, settings: T) -> AsyncGenerator[Self]:
         instance = cls(settings)
+        instance.start()
         try:
             yield instance
         finally:
@@ -103,6 +110,8 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
 
 
 class PGManager(SQLAlchemyManager[PostgresSettings]):
+    _vault_lease: VaultDatabaseLease | None = None
+
     def get_engine(self) -> AsyncEngine:
         if hasattr(self, "engine"):
             return self.engine
@@ -115,7 +124,40 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
+        if (
+            self.settings.POSTGRES_VAULT_ROLE is not None
+            and VaultHandler.enabled
+        ):
+            lease = VaultDatabaseLease(
+                self.settings.POSTGRES_VAULT_ROLE,
+                static=self.settings.POSTGRES_VAULT_STATIC,
+            )
+            self._vault_lease = lease
+
+            @event.listens_for(self.engine.sync_engine, "do_connect")
+            def _inject_vault_creds(
+                _dialect: Any, _conn_rec: Any, _cargs: Any, cparams: Any
+            ) -> None:
+                cparams["user"] = lease.username
+                cparams["password"] = lease.password
+
         return self.engine
+
+    def start(self) -> None:
+        if self._vault_lease is not None:
+            self._vault_lease.start()
+
+    @classmethod
+    async def close(cls) -> None:
+        if cls._self is None:
+            return
+        lease = cls._self._vault_lease
+        if lease is not None:
+            await lease.stop()
+        await cls.engine.dispose()
+        if lease is not None:
+            await lease.revoke()
+        cls.unbind()
 
 
 type PGSession = Annotated[

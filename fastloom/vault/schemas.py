@@ -7,3 +7,10 @@ class DatabaseCredentials(BaseModel):
     lease_id: str
     lease_duration: int
     renewable: bool
+
+
+class StaticDatabaseCredentials(BaseModel):
+    username: str
+    password: str
+    rotation_period: int
+    ttl: int
