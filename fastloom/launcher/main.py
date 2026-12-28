@@ -58,7 +58,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
-    yield
+    try:
+        yield
+    finally:
+        await service_app.close()
 
 
 def _lifespans(service_app: Any) -> list[Any]:

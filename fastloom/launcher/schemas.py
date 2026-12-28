@@ -42,7 +42,7 @@ from starlette.types import Lifespan
 
 from fastloom.cache.healthcheck import get_healthcheck as cache_hc
 from fastloom.db.healthcheck import get_healthcheck as db_hc
-from fastloom.db.lifehooks import get_models, init_db
+from fastloom.db.lifehooks import close_db, get_models, init_db
 from fastloom.db.settings import MongoSettings
 from fastloom.db.sql.healthcheck import (
     get_postgres_healthcheck as pg_hc,
@@ -113,13 +113,18 @@ class App(BaseModel):
         if self.signals_module is not None:
             init_signals(self.signals_module)
 
-    async def load_db(self):
+    async def close(self) -> None:
+        await close_db()
+
+    async def load_db(self) -> None:
         if not self.models:
             return
+        settings = Configs[MongoSettings].general
         await init_db(
-            database_name=Configs[MongoSettings].general.MONGO_DATABASE,
-            models=self.models + [Configs.tenant_schema.document],
-            mongo_uri=Configs[MongoSettings].general.MONGO_URI,
+            settings.MONGO_DATABASE,
+            self.models + [Configs.tenant_schema.document],
+            settings.MONGO_URI,
+            credentials=settings.MONGO_VAULT,
         )
 
     def load_healthchecks(self, app: FastAPI) -> None:

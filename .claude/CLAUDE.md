@@ -92,7 +92,7 @@ When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an ex
 
 ### Vault (`fastloom/vault/`)
 
-`VaultHandler` (extra `vault`: `hvac`) is a thread-safe `BoundSingleton` initialized by `Configs._setup_vault()` before YAML validation. Supports tokenless Vault Proxy / Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; resolves `vault://<path>#<key>` references in `tenants.yaml`; overlays `VAULT_SECRET_PATH`; and provides `VaultDatabaseLease` (implementing the Vault-free `fastloom.credentials.CredentialProvider` strategy protocol) for SQL (`SQLAlchemyManager.attach_credentials` / `PGManager`) and Redis (`fastloom.cache.credentials` / `RedisHandler`) via nested `VaultRoleConfig`. See `docs/vault.md`.
+`VaultHandler` (extra `vault`: `hvac`) is a thread-safe `BoundSingleton` initialized by `Configs._setup_vault()` before YAML validation. Supports tokenless Vault Proxy / Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; resolves `vault://<path>#<key>` references in `tenants.yaml`; overlays `VAULT_SECRET_PATH`; and provides `VaultDatabaseLease` (implementing the Vault-free `fastloom.credentials.CredentialProvider` strategy protocol) for SQL (`SQLAlchemyManager.attach_credentials` / `PGManager`), Redis (`fastloom.cache.credentials` / `RedisHandler`), and MongoDB (`init_db` / `close_db`) via nested `VaultRoleConfig`. See `docs/vault.md`.
 
 ### Flags (`fastloom/flags/`)
 
