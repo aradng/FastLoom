@@ -7,3 +7,13 @@ PYDANTIC_AI_INSTALLED = is_installed("pydantic_ai")
 FASTMCP_INSTALLED = is_installed("fastmcp")
 AREDIS_OM_INSTALLED = is_installed("aredis_om")
 REDIS_FASTAPI_INSTALLED = is_installed("redis_fastapi")
+REQUESTS_INSTALLED = is_installed("requests") and is_installed(
+    "opentelemetry.instrumentation.requests"
+)
+CELERY_INSTALLED = is_installed("celery") and is_installed(
+    "opentelemetry.instrumentation.celery"
+)
+ASYNCPG_INSTALLED = is_installed("asyncpg") and is_installed(
+    "opentelemetry.instrumentation.asyncpg"
+)
+OPENAI_INSTALLED = is_installed("openai")
