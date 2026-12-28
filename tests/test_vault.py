@@ -10,6 +10,12 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.util import greenlet_spawn
 
+from fastloom.credentials import (
+    _FACTORIES,
+    CredentialProvider,
+    register_credential_factory,
+    resolve_credentials,
+)
 from fastloom.db.sql.manager import PGManager, SQLAlchemyManager
 from fastloom.db.sql.settings import PostgresSettings
 from fastloom.settings.general import BaseGeneralSettings
@@ -26,6 +32,7 @@ from fastloom.vault.schemas import (
 )
 from fastloom.vault.settings import VaultSettings
 from fastloom.vault.utils import resolve_vault_refs
+from tests.vault_helpers import FakeCredentialProvider, dyn_creds
 
 _VAULT_ENV_VARS = (
     "VAULT_ADDR",
@@ -758,7 +765,7 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
         POSTGRES_DSN="postgresql+asyncpg://user:pw@localhost:5432/app"
     )
     async with PGManager.lifespan(plain) as mgr:
-        assert mgr._vault_lease is None
+        assert mgr._credentials is None
 
     dyn_settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
@@ -1145,7 +1152,7 @@ async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
             assert client.secrets.database.generate_credentials.call_count == 2
 
 
-async def test_sqlalchemy_manager_attach_vault_lease(
+async def test_sqlalchemy_manager_attach_credentials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class _CustomSQLSettings(BaseModel):
@@ -1155,7 +1162,7 @@ async def test_sqlalchemy_manager_attach_vault_lease(
     class _CustomSQLManager(SQLAlchemyManager[_CustomSQLSettings]):
         def get_engine(self) -> AsyncEngine:
             engine = create_async_engine(self.settings.DSN)
-            self.attach_vault_lease(
+            self.attach_credentials(
                 engine,
                 self.settings.VAULT,
                 user_param="username",
@@ -1173,6 +1180,53 @@ async def test_sqlalchemy_manager_attach_vault_lease(
         _CustomSQLManager.unbound(),
         patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
     ):
+        # Injected CredentialProvider takes precedence over settings.VAULT
+        # on any SQLAlchemyManager subclass and is caller-owned on close/error.
+        fake_provider = FakeCredentialProvider(
+            ("di_u1", "di_p1"), refreshed=[("di_u2", "di_p2")]
+        )
+        async with _CustomSQLManager.lifespan(
+            settings, credentials=fake_provider
+        ) as di_mgr:
+            di_do_connect = next(
+                iter(
+                    cast(
+                        Any,
+                        di_mgr.engine.sync_engine.dialect.dispatch,
+                    ).do_connect
+                )
+            )
+            di_cparams: dict[str, str] = {}
+            fake_conn = object()
+            with patch.object(
+                di_mgr.engine.sync_engine.dialect,
+                "connect",
+                side_effect=[RuntimeError("revoked"), fake_conn],
+            ):
+                res = await greenlet_spawn(
+                    di_do_connect,
+                    di_mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    di_cparams,
+                )
+            assert res is fake_conn
+            assert di_cparams == {"username": "di_u2", "secret": "di_p2"}
+            assert fake_provider.auth_errors == [("di_u1", "di_p1")]
+        assert fake_provider.close_calls == 0
+
+        class _NoAttachManager(SQLAlchemyManager[_CustomSQLSettings]):
+            def get_engine(self) -> AsyncEngine:
+                self.engine = create_async_engine(self.settings.DSN)
+                return self.engine
+
+        with _NoAttachManager.unbound():
+            async with _NoAttachManager.lifespan(
+                settings, credentials=fake_provider
+            ) as base_di_mgr:
+                assert base_di_mgr._credentials is fake_provider
+            assert fake_provider.close_calls == 0
+
         with pytest.raises(RuntimeError, match="Vault is not enabled"):
             _CustomSQLManager(settings)
         assert _CustomSQLManager._self is None
@@ -1213,7 +1267,9 @@ async def test_sqlalchemy_manager_attach_vault_lease(
                         == "db-custom"
                     )
                     with pytest.raises(RuntimeError, match="already attached"):
-                        mgr.attach_vault_lease(mgr.engine, "other-role")
+                        mgr.attach_credentials(
+                            mgr.engine, VaultRoleConfig(role="other-role")
+                        )
 
                     do_connect_fn = next(
                         iter(
@@ -1300,18 +1356,8 @@ async def test_vault_database_lease_async_singleflight_and_revoke_sync(
     ):
         client = mock_cls.return_value
         client.secrets.database.generate_credentials.side_effect = [
-            {
-                "data": {"username": "u1", "password": "p1"},
-                "lease_id": "l1",
-                "lease_duration": 3600,
-                "renewable": True,
-            },
-            {
-                "data": {"username": "u2", "password": "p2"},
-                "lease_id": "l2",
-                "lease_duration": 3600,
-                "renewable": True,
-            },
+            dyn_creds("u1", "p1", "l1"),
+            dyn_creds("u2", "p2", "l2"),
         ]
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
         lease = VaultDatabaseLease("role-sf")
@@ -1348,3 +1394,49 @@ async def test_vault_database_lease_async_singleflight_and_revoke_sync(
         with caplog.at_level("WARNING"):
             lease2.revoke_sync()
         assert "revocation failed" in caplog.text
+
+
+async def test_credential_registry_mro_and_vault_lease_protocol() -> None:
+    class _BaseCfg(BaseModel):
+        name: str
+
+    class _SubCfg(_BaseCfg):
+        extra: int = 1
+
+    class _UnregisteredCfg(BaseModel):
+        pass
+
+    seen: list[tuple[str, dict[str, Any]]] = []
+    fake = FakeCredentialProvider(("ru", "rp"))
+
+    def _factory(cfg: _BaseCfg, **kwargs: Any) -> CredentialProvider:
+        seen.append((cfg.name, kwargs))
+        return fake
+
+    saved_factories = dict(_FACTORIES)
+    try:
+        register_credential_factory(_BaseCfg, _factory)
+        assert resolve_credentials(None) is None
+        assert resolve_credentials(fake) is fake
+        resolved = resolve_credentials(_SubCfg(name="sub"), pool_recycle=60)
+        assert resolved is fake
+        assert seen == [("sub", {"pool_recycle": 60})]
+        with pytest.raises(TypeError, match="No credential provider"):
+            resolve_credentials(_UnregisteredCfg())
+    finally:
+        _FACTORIES.clear()
+        _FACTORIES.update(saved_factories)
+
+    with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
+        client = mock_cls.return_value
+        client.secrets.database.generate_credentials.side_effect = [
+            dyn_creds("u1", "p1", "l1"),
+            dyn_creds("u2", "p2", "l2"),
+        ]
+        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
+        lease = VaultDatabaseLease("role-proto")
+        assert isinstance(lease, CredentialProvider)
+        client.sys.read_lease.side_effect = InvalidRequest("revoked")
+        assert await lease.on_auth_error("u1", "p1") == ("u2", "p2")
+        await lease.close()
+        client.sys.revoke_lease.assert_called_once_with(lease_id="l2")

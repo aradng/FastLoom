@@ -6,8 +6,11 @@ else:
     try:
         from aredis_om import Field, JsonModel
     except ImportError:
-        from pydantic import BaseModel as JsonModel
-        from pydantic import Field
+        from pydantic import BaseModel, Field
+
+        class JsonModel(BaseModel):
+            def __init_subclass__(cls, **kwargs: object) -> None:
+                super().__init_subclass__()
 
 
 class BaseCache(JsonModel):

@@ -12,6 +12,11 @@ from pydantic import (
     model_validator,
 )
 
+from fastloom.credentials import (
+    CredentialProvider,
+    register_credential_factory,
+)
+
 _RESERVED_QUERY_KEYS = frozenset({"path", "key"})
 
 
@@ -149,3 +154,14 @@ class StaticDatabaseCredentials(BaseDatabaseCredentials):
         ):
             return dict(value["data"])
         return value
+
+
+def _build_vault_lease(
+    config: VaultRoleConfig, **kwargs: Any
+) -> CredentialProvider:
+    from fastloom.vault.db import VaultDatabaseLease
+
+    return VaultDatabaseLease(config, **kwargs)
+
+
+register_credential_factory(VaultRoleConfig, _build_vault_lease)
