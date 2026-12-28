@@ -4,7 +4,7 @@ from contextlib import suppress
 from typing import TYPE_CHECKING
 
 from fastloom.cache.settings import RedisSettings
-from fastloom.extras import AREDIS_OM_INSTALLED
+from fastloom.extras import AREDIS_OM_INSTALLED, REDIS_FASTAPI_INSTALLED
 from fastloom.meta import BoundSingleton
 
 if TYPE_CHECKING or AREDIS_OM_INSTALLED:
@@ -12,6 +12,8 @@ if TYPE_CHECKING or AREDIS_OM_INSTALLED:
     from redis import Redis as SyncRedis
     from redis.asyncio import Redis
     from redis.exceptions import ConnectionError
+
+if TYPE_CHECKING or REDIS_FASTAPI_INSTALLED:
     from redis_fastapi import CacheBackend
 
 
@@ -42,4 +44,5 @@ class RedisHandler(BoundSingleton):
         )
         with suppress(ConnectionError):
             self.enabled = self.sync_redis.ping()
-        self.cache_backend = CacheBackend(self.redis)
+        if REDIS_FASTAPI_INSTALLED:
+            self.cache_backend = CacheBackend(self.redis)

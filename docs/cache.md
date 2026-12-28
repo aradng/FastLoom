@@ -6,7 +6,7 @@ Fastloom uses Redis for two distinct purposes: a per-tenant settings cache (and 
 
 - `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, `sync_redis`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence).
 - `fastloom.cache.lifehooks.RedisHandler` — singleton holding sync + async (decoded and raw-bytes) `Redis` clients, plus a `cache_backend` (see [HTTP response caching](#http-response-caching)).
-- `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `redis` extra).
+- `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `http-cache` extra).
 - `fastloom.cache.base.BaseCache` — `redis-om` `JsonModel` base.
 - `fastloom.cache.base.BaseTenantSettingCache` — settings cache row (`id` primary key).
 - `fastloom.cache.base.HostTenantMapping` — host → tenant index.
@@ -105,7 +105,7 @@ The launcher's lifespan runs `await aredis_om.Migrator().run()` when `cache_enab
 
 ## HTTP response caching
 
-Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured. `fastapi-redis-sdk` ships as part of the `redis` extra, so nothing beyond `class Settings(..., RedisSettings, ...)` is needed — the launcher wires it whenever `RedisSettings` is present. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
+Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured. `fastapi-redis-sdk` ships in the `http-cache` extra — install `fastloom[redis,http-cache]` alongside `class Settings(..., RedisSettings, ...)`, and the launcher wires it automatically. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
 
 The launcher points the SDK's own key prefix at `Configs[ProjectSettings].general.PROJECT_NAME` (instead of its default `redis:fastapi`), so cache keys are namespaced per service — required since multiple fastloom services typically share one Redis instance.
 

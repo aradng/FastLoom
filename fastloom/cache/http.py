@@ -4,13 +4,13 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from fastloom.cache.settings import RedisSettings
-from fastloom.extras import AREDIS_OM_INSTALLED
+from fastloom.extras import REDIS_FASTAPI_INSTALLED
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.settings.base import ProjectSettings
 from fastloom.tenant import Tenant
 from fastloom.tenant.settings import Configs
 
-if TYPE_CHECKING or AREDIS_OM_INSTALLED:
+if TYPE_CHECKING or REDIS_FASTAPI_INSTALLED:
     from redis_fastapi import FastAPIRedis, get_settings
 
 
@@ -22,7 +22,7 @@ def scoped_eviction_group(eviction_group: str = "") -> str:
 
 
 def setup_http_cache(app: FastAPI, general: BaseModel) -> None:
-    if not (AREDIS_OM_INSTALLED and isinstance(general, RedisSettings)):
+    if not (REDIS_FASTAPI_INSTALLED and isinstance(general, RedisSettings)):
         return
     settings = get_settings()
     settings.url = str(general.REDIS_URL)
