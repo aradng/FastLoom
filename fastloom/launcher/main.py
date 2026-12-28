@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -177,6 +178,7 @@ def app():
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
+    os.environ["FASTLOOM_GRANIAN_PID"] = str(os.getpid())
     Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,
@@ -192,6 +194,8 @@ def main():
             launcher_settings.RESPAWN_FAILED_WORKERS
             and not launcher_settings.DEBUG
         ),
+        respawn_interval=launcher_settings.RESPAWN_INTERVAL,
+        workers_lifetime=launcher_settings.WORKERS_LIFETIME,
         reload=launcher_settings.DEBUG,
         factory=True,
     ).serve()

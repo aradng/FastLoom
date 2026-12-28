@@ -17,17 +17,13 @@ class MongoTransactionManager:
     def __init__(self, mongo_uri: str | None = None):
         self.mongo_uri = mongo_uri
         self._owns_client = True
-        self._manager: MongoManager | None = None
 
     async def __aenter__(self) -> AsyncClientSession:
-        self._manager = None
         if MongoManager.is_initialized() and (
             self.mongo_uri is None
             or self.mongo_uri == MongoManager.settings.MONGO_URI
         ):
-            self._manager = MongoManager.self
-            self._manager.enter_transaction()
-            self.client: AsyncMongoClient[Any] = self._manager.client
+            self.client: AsyncMongoClient[Any] = MongoManager.client
             self._owns_client = False
         elif self.mongo_uri is None:
             raise RuntimeError(
@@ -47,9 +43,6 @@ class MongoTransactionManager:
             if session is not None:
                 with suppress(Exception):
                     await session.end_session()
-            if self._manager is not None:
-                self._manager.exit_transaction()
-                self._manager = None
             if self._owns_client:
                 with suppress(Exception):
                     await self.client.close()
@@ -70,9 +63,6 @@ class MongoTransactionManager:
             finally:
                 await self.session.end_session()
         finally:
-            if self._manager is not None:
-                self._manager.exit_transaction()
-                self._manager = None
             if self._owns_client:
                 await self.client.close()
 

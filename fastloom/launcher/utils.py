@@ -100,6 +100,20 @@ def setup_brokers() -> None:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
 
 
+def request_worker_reload() -> bool:
+    master_pid = os.environ.get("FASTLOOM_GRANIAN_PID")
+    if not master_pid:
+        return False
+    try:
+        pid = int(master_pid)
+    except ValueError:
+        return False
+    if pid != os.getppid():
+        return False
+    os.kill(pid, signal.SIGHUP)
+    return True
+
+
 def reload_app():
     import inspect
     from pathlib import Path

@@ -11,7 +11,7 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 - `fastloom.vault.db.VaultDatabaseLease` — loop-free `CredentialProvider` implementation taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`, `rabbitmq/creds/<role>`) and static (`database/static-creds/<role>`) Vault roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `close()` / `revoke()`.
 - `fastloom.cache.credentials.RedisCredentialProvider`, `build_credential_redis_pool`, `strip_redis_url_credentials` — Vault-free async Redis `CredentialProvider` adapter + connection subclasses for `RedisHandler` and `setup_http_cache`.
 - `fastloom.db.sql.manager.SQLAlchemyManager.attach_credentials` — reusable `do_connect` + shutdown close helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
-- `fastloom.db.manager.MongoManager` — `BoundSingleton` managing `AsyncMongoClient` + Beanie model bindings with explicit `rotate(username, password)` hot-swap, reactive auth-failure recovery (`CommandListener.failed` codes `13`/`18`), delayed old-client drain (`MONGO_CLIENT_DRAIN_SECONDS`), and shutdown close.
+- `fastloom.db.manager.MongoManager` — thin `BoundSingleton` managing `AsyncMongoClient` + Beanie init with initial `CredentialProvider` creds, healthcheck/transaction reuse, shutdown close/revocation, and Granian `SIGHUP` reload on verified auth failures (pair with `WORKERS_LIFETIME` for proactive rolling rotation).
 - `fastloom.signals.rabbit.depends.RabbitSubscriber` — accepts a `CredentialProvider` (or `RABBIT_VAULT`) via a `RobustConnection` subclass that refreshes credentials on every connect/reconnect and closes owned providers after broker shutdown.
 - `fastloom.vault.schemas.VaultRef`, `VaultRoleConfig`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, role configs, leases, and credentials at the boundary.
 
@@ -126,11 +126,11 @@ default:
   MONGO_VAULT: mongo-my-service-prod
 ```
 
-Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, `MongoManager` performs client-swap rotation with zero polling and zero background timers:
+Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, rotation relies on Granian's graceful worker respawning with zero polling, zero background timers, and zero Beanie monkey-patching:
 
-- **Explicit hot-swap:** Call `await MongoManager.rotate(username, password)` to build a fresh `AsyncMongoClient`, verify `admin.command("ping")`, wait for active `MongoTransactionManager` sessions, atomically re-bind registered Beanie `Document` (including initialized ancestor classes), `View`, and `UnionDoc` models to the new database, and drain the old client for `MONGO_CLIENT_DRAIN_SECONDS` (default `30.0`s).
-- **Reactive auth recovery:** Command auth failures (Mongo error codes `13` / `18`) call `provider.on_auth_error()` (`sys/leases/lookup`) and hot-swap the client automatically when Vault confirms the lease expired or was revoked.
-- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes active and draining clients before closing owned providers.
+- **Proactive zero-downtime rotation:** Set `WORKERS_LIFETIME` in `LauncherSettings` below the Vault role TTL (e.g. `1800`s for a `1h` TTL). Granian rolls workers one by one—spawning the new worker with fresh Vault credentials, waiting `RESPAWN_INTERVAL` (`3.5`s default), then gracefully shutting down the old worker (which also rotates long-lived Kafka/RabbitMQ connections cleanly).
+- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) verify the lease via `provider.on_auth_error()` (`sys/leases/lookup`) and send `SIGHUP` to the Granian master (`request_worker_reload()`) only when Vault confirms the lease expired or was revoked.
+- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes the client and revokes owned Vault leases during worker shutdown.
 
 ## Dynamic RabbitMQ credentials (`RabbitSubscriber`)
 
