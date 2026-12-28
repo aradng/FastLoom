@@ -1,4 +1,4 @@
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -101,6 +101,7 @@ def load_settings[T: BaseModel](
     settings_cls: type[T],
     config_stream: Path | ReadableText | str | None = None,
     defaults_only: bool = False,
+    extra_defaults: Mapping[str, Any] | None = None,
 ) -> MutableMapping[str, T]:
     config_stream = config_stream or (Path.cwd() / TENANT_FILE_NAME)
     _loaded_configs: dict[str, Any]
@@ -119,6 +120,8 @@ def load_settings[T: BaseModel](
     _default_config: dict[str, Any] = _loaded_configs.pop(
         DEFAULT_CONFIG_KEY, {}
     )
+    if extra_defaults:
+        _default_config = _default_config | dict(extra_defaults)
     if defaults_only:
         return {
             DEFAULT_CONFIG_KEY: settings_cls.model_validate(

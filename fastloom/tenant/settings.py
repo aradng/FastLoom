@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from contextlib import suppress
 from types import new_class
 from typing import (
@@ -40,6 +40,7 @@ else:
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
+from fastloom.extras import HVAC_INSTALLED
 from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.tenant.depends import (
@@ -59,6 +60,8 @@ from fastloom.tenant.utils import (
     SettingCacheSchema,
     load_settings,
 )
+from fastloom.vault.lifehooks import VaultHandler
+from fastloom.vault.settings import VaultSettings
 
 TenantName = Annotated[str, StringConstraints(strip_whitespace=True)]
 TenantMapping = MutableMapping[TenantName, TenantNameSchema]
@@ -133,8 +136,9 @@ class Configs(BoundSingleton, Generic[T, V]):
         self.tenant_cls = tenant_cls
         self.service_cls = service_cls
         self.tenant_schema = SettingCacheSchema(self.tenant_cls)
-        self._load_settings_yaml()
-        self._load_tenant_yaml()
+        vault_secrets = self._setup_vault()
+        self._load_settings_yaml(vault_secrets)
+        self._load_tenant_yaml(vault_secrets)
         self.from_ = self._from_()
         self.settings_from = GetSettingsFrom[V](self.from_)
         self.auth = self._auth()
@@ -165,7 +169,25 @@ class Configs(BoundSingleton, Generic[T, V]):
             rewrite_cache_meta(BaseCache, global_key_prefix=cache_prefix)
             self.tenant_schema.cache.Meta.model_key_prefix = "tenant_settings"
 
-    def _load_settings_yaml(self):
+    def _setup_vault(self) -> dict[str, Any]:
+        if not (
+            HVAC_INSTALLED and issubclass(self.service_cls, VaultSettings)
+        ):
+            return {}
+        vault_settings = load_settings(VaultSettings, defaults_only=True)[
+            DEFAULT_CONFIG_KEY
+        ]
+        VaultHandler(vault_settings)
+        if (
+            VaultHandler.enabled
+            and vault_settings.VAULT_SECRET_PATH is not None
+        ):
+            return VaultHandler.read_secret(vault_settings.VAULT_SECRET_PATH)
+        return {}
+
+    def _load_settings_yaml(
+        self, extra_defaults: Mapping[str, Any] | None = None
+    ):
         self.settings = load_settings(
             cast(
                 type[T],
@@ -174,22 +196,27 @@ class Configs(BoundSingleton, Generic[T, V]):
                     (self.service_cls, self.tenant_cls),
                 ),
             ),
+            extra_defaults=extra_defaults,
         )
         # ^backward compatibility
         self.general = self.service_cls.model_validate(
-            load_settings(self.service_cls, defaults_only=True)[
-                DEFAULT_CONFIG_KEY
-            ],
+            load_settings(
+                self.service_cls,
+                defaults_only=True,
+                extra_defaults=extra_defaults,
+            )[DEFAULT_CONFIG_KEY],
             from_attributes=True,
             extra="ignore",
         )
 
     def _load_tenant_yaml(
         self,
+        extra_defaults: Mapping[str, Any] | None = None,
     ):
         self.tenant_schema.config_default = load_settings(
             settings_cls=self.tenant_schema.config,
             defaults_only=True,
+            extra_defaults=extra_defaults,
         )[DEFAULT_CONFIG_KEY].model_dump()
 
     def _from_(self) -> TenantDependancySelector[T]:

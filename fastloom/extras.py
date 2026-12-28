@@ -22,3 +22,4 @@ POSTGRES_INSTALLED = SQLALCHEMY_INSTALLED and is_installed("asyncpg")
 OTEL_SQLALCHEMY_INSTALLED = is_installed(
     "opentelemetry.instrumentation.sqlalchemy"
 )
+HVAC_INSTALLED = is_installed("hvac")
