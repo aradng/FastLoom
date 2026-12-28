@@ -4,10 +4,8 @@ import asyncio
 import functools
 import logging
 import math
-import time
 from collections.abc import (
     AsyncGenerator,
-    Awaitable,
     Callable,
     Coroutine,
     Mapping,
@@ -18,12 +16,15 @@ from typing import TYPE_CHECKING, Any
 
 from starlette.types import Lifespan
 
+from fastloom.credentials import (
+    CredentialProvider,
+    Credentials,
+    resolve_credentials,
+)
 from fastloom.db.lifehooks import get_mongo_client
 from fastloom.db.settings import MongoSettings
 from fastloom.extras import BEANIE_INSTALLED
 from fastloom.meta import BoundSingleton
-from fastloom.vault.db import VaultDatabaseLease
-from fastloom.vault.lifehooks import VaultHandler
 
 if TYPE_CHECKING or BEANIE_INSTALLED:
     from beanie import Document, UnionDoc, View, init_beanie
@@ -64,25 +65,13 @@ def _rebind_beanie_models(
 
 if TYPE_CHECKING or BEANIE_INSTALLED:
 
-    class _VaultMongoCommandListener(monitoring.CommandListener):
-        def __init__(
-            self, manager: MongoManager, creds: tuple[str, str]
-        ) -> None:
+    class _AuthFailureListener(monitoring.CommandListener):
+        def __init__(self, manager: MongoManager, creds: Credentials) -> None:
             self._manager = manager
             self._creds = creds
 
         def started(self, event: monitoring.CommandStartedEvent) -> None:
-            lease = self._manager._vault_lease
-            if (
-                not self._manager._started
-                or lease is None
-                or self._creds != self._manager._active_creds
-                or time.monotonic() < self._manager._swap_retry_after
-            ):
-                return
-            cached = lease.get_cached_credentials()
-            if cached is None or cached != self._creds:
-                self._manager._schedule(self._manager.rotate)
+            return
 
         def succeeded(self, event: monitoring.CommandSucceededEvent) -> None:
             return
@@ -99,7 +88,7 @@ if TYPE_CHECKING or BEANIE_INSTALLED:
             ):
                 creds = self._creds
                 self._manager._schedule(
-                    lambda: self._manager.recover_auth(creds)
+                    lambda: self._manager._recover_auth(creds)
                 )
 
 
@@ -108,13 +97,13 @@ class MongoManager(BoundSingleton):
     client: AsyncMongoClient[Any]
     db: AsyncDatabase[Any]
     models: list[MongoModel]
-    _vault_lease: VaultDatabaseLease | None
-    _active_creds: tuple[str, str] | None
+    _credentials: CredentialProvider | None
+    _owns_credentials: bool
+    _active_creds: Credentials | None
     _rotate_lock: asyncio.Lock
     _pending_task: asyncio.Task[bool] | None
     _drain_tasks: set[asyncio.Task[None]]
     _draining_clients: set[AsyncMongoClient[Any]]
-    _swap_retry_after: float
     _active_transactions: int
     _tx_idle: asyncio.Event
     _started: bool
@@ -125,6 +114,8 @@ class MongoManager(BoundSingleton):
         cls,
         settings: MongoSettings,
         models: Sequence[MongoModel | str] = (),
+        *,
+        credentials: CredentialProvider | None = None,
     ) -> MongoManager:
         if not BEANIE_INSTALLED:
             raise RuntimeError(
@@ -140,45 +131,46 @@ class MongoManager(BoundSingleton):
             Initializer.get_model(m) if isinstance(m, str) else m
             for m in models
         ]
-        instance._vault_lease = None
+        instance._credentials = None
+        instance._owns_credentials = False
         instance._active_creds = None
         instance._rotate_lock = asyncio.Lock()
         instance._pending_task = None
         instance._drain_tasks = set()
         instance._draining_clients = set()
-        instance._swap_retry_after = 0.0
         instance._active_transactions = 0
         instance._tx_idle = asyncio.Event()
         instance._tx_idle.set()
         instance._started = False
         instance._closed = False
 
-        lease: VaultDatabaseLease | None = None
+        owns = credentials is None and settings.MONGO_VAULT is not None
+        provider: CredentialProvider | None = credentials
         client: AsyncMongoClient[Any] | None = None
         try:
-            if settings.MONGO_VAULT is not None:
+            if provider is None and settings.MONGO_VAULT is not None:
                 pool_recycle = (
                     math.ceil(settings.MONGO_CLIENT_DRAIN_SECONDS)
                     if settings.MONGO_CLIENT_DRAIN_SECONDS > 0
                     else None
                 )
-                lease = await asyncio.to_thread(
+                provider = await asyncio.to_thread(
                     functools.partial(
-                        VaultDatabaseLease,
+                        resolve_credentials,
                         settings.MONGO_VAULT,
                         pool_recycle=pool_recycle,
                     )
                 )
-                instance._vault_lease = lease
-                creds = await lease.get_credentials_async()
+            if provider is not None:
+                instance._credentials = provider
+                instance._owns_credentials = owns
+                creds = await provider.get_credentials_async()
                 instance._active_creds = creds
                 client = await get_mongo_client(
                     settings.MONGO_URI,
                     username=creds[0],
                     password=creds[1],
-                    event_listeners=[
-                        _VaultMongoCommandListener(instance, creds)
-                    ],
+                    event_listeners=[_AuthFailureListener(instance, creds)],
                 )
             else:
                 client = await get_mongo_client(settings.MONGO_URI)
@@ -203,9 +195,10 @@ class MongoManager(BoundSingleton):
             if client is not None:
                 with suppress(Exception):
                     await client.close()
-            if lease is not None:
-                await lease.revoke()
-                instance._vault_lease = None
+            if owns and provider is not None:
+                await provider.close()
+                instance._credentials = None
+                instance._owns_credentials = False
             raise
 
         cls.bind(instance)
@@ -241,12 +234,17 @@ class MongoManager(BoundSingleton):
                 factory()
             )
 
-    async def _swap_client(self, creds: tuple[str, str]) -> None:
+    async def _swap_client(self, creds: Credentials) -> None:
+        listeners = (
+            [_AuthFailureListener(self, creds)]
+            if self._credentials is not None
+            else None
+        )
         new_client = await get_mongo_client(
             self.settings.MONGO_URI,
             username=creds[0],
             password=creds[1],
-            event_listeners=[_VaultMongoCommandListener(self, creds)],
+            event_listeners=listeners,
         )
         try:
             await new_client.admin.command("ping")
@@ -277,7 +275,6 @@ class MongoManager(BoundSingleton):
         self.client = new_client
         self.db = new_db
         self._active_creds = creds
-        self._swap_retry_after = 0.0
         self._schedule_drain(old_client)
 
     def _schedule_drain(self, old_client: AsyncMongoClient[Any]) -> None:
@@ -298,48 +295,40 @@ class MongoManager(BoundSingleton):
         self._drain_tasks.add(task)
         task.add_done_callback(self._drain_tasks.discard)
 
-    async def _rotate_with(
-        self,
-        fetch: Callable[
-            [VaultDatabaseLease], Awaitable[tuple[str, str] | None]
-        ],
-        action: str,
-    ) -> bool:
-        if self._vault_lease is None or self._closed:
+    @classmethod
+    async def rotate(cls, username: str, password: str) -> bool:
+        instance: MongoManager = cls._require_bound()
+        if instance._closed:
+            return False
+        creds: Credentials = (username, password)
+        async with instance._rotate_lock:
+            if instance._closed or creds == instance._active_creds:
+                return False
+            await instance._swap_client(creds)
+            return not instance._closed
+
+    async def _recover_auth(self, failed_creds: Credentials) -> bool:
+        if self._credentials is None or self._closed:
             return False
         async with self._rotate_lock:
-            if self._vault_lease is None or self._closed:
+            if (
+                self._credentials is None
+                or self._closed
+                or failed_creds != self._active_creds
+            ):
                 return False
             try:
-                creds = await fetch(self._vault_lease)
+                creds = await self._credentials.on_auth_error(*failed_creds)
                 if creds is None or creds == self._active_creds:
                     return False
                 await self._swap_client(creds)
                 return not self._closed
             except Exception:
-                self._swap_retry_after = (
-                    time.monotonic()
-                    + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF
-                )
                 logger.warning(
-                    "Vault MongoDB %s failed for role %s",
-                    action,
-                    self._vault_lease.role,
+                    "MongoDB auth recovery failed",
                     exc_info=True,
                 )
                 return False
-
-    async def rotate(self) -> bool:
-        return await self._rotate_with(
-            lambda lease: lease.get_credentials_async(),
-            "credential rotation",
-        )
-
-    async def recover_auth(self, failed_creds: tuple[str, str]) -> bool:
-        return await self._rotate_with(
-            lambda lease: lease.refresh_if_invalid_async(*failed_creds),
-            "auth recovery",
-        )
 
     @classmethod
     async def close(cls) -> None:
@@ -356,8 +345,10 @@ class MongoManager(BoundSingleton):
             with suppress(asyncio.CancelledError, Exception):
                 await instance._pending_task
         async with instance._rotate_lock:
-            lease = instance._vault_lease
-            instance._vault_lease = None
+            provider = instance._credentials
+            owns = instance._owns_credentials
+            instance._credentials = None
+            instance._owns_credentials = False
             drain_tasks = list(instance._drain_tasks)
             for task in drain_tasks:
                 task.cancel()
@@ -373,8 +364,8 @@ class MongoManager(BoundSingleton):
             finally:
                 if cls._self is instance:
                     cls.unbind()
-                if lease is not None:
-                    await lease.revoke()
+                if owns and provider is not None:
+                    await provider.close()
 
     @classmethod
     @asynccontextmanager
@@ -382,8 +373,10 @@ class MongoManager(BoundSingleton):
         cls,
         settings: MongoSettings,
         models: Sequence[MongoModel | str] = (),
+        *,
+        credentials: CredentialProvider | None = None,
     ) -> AsyncGenerator[MongoManager]:
-        instance = await cls.start(settings, models)
+        instance = await cls.start(settings, models, credentials=credentials)
         try:
             yield instance
         finally:
@@ -394,10 +387,12 @@ class MongoManager(BoundSingleton):
         cls,
         settings: MongoSettings,
         models: Sequence[MongoModel | str] = (),
+        *,
+        credentials: CredentialProvider | None = None,
     ) -> Lifespan[Any]:
         @asynccontextmanager
         async def _lifespan(_app: Any) -> AsyncGenerator[None]:
-            async with cls.lifespan(settings, models):
+            async with cls.lifespan(settings, models, credentials=credentials):
                 yield
 
         return _lifespan

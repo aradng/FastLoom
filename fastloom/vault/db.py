@@ -189,6 +189,13 @@ class VaultDatabaseLease:
             self.refresh_if_invalid, failed_username, failed_password
         )
 
+    async def on_auth_error(
+        self, failed_username: str, failed_password: str
+    ) -> tuple[str, str] | None:
+        return await self.refresh_if_invalid_async(
+            failed_username, failed_password
+        )
+
     def revoke_sync(self) -> None:
         with self._lock:
             now = time.monotonic()
@@ -213,3 +220,9 @@ class VaultDatabaseLease:
 
     async def revoke(self) -> None:
         await asyncio.to_thread(self.revoke_sync)
+
+    def close_sync(self) -> None:
+        self.revoke_sync()
+
+    async def close(self) -> None:
+        await self.revoke()

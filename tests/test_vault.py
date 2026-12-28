@@ -758,7 +758,7 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
         POSTGRES_DSN="postgresql+asyncpg://user:pw@localhost:5432/app"
     )
     async with PGManager.lifespan(plain) as mgr:
-        assert mgr._vault_lease is None
+        assert mgr._credentials is None
 
     dyn_settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
@@ -1145,7 +1145,7 @@ async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
             assert client.secrets.database.generate_credentials.call_count == 2
 
 
-async def test_sqlalchemy_manager_attach_vault_lease(
+async def test_sqlalchemy_manager_attach_credentials(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     class _CustomSQLSettings(BaseModel):
@@ -1155,7 +1155,7 @@ async def test_sqlalchemy_manager_attach_vault_lease(
     class _CustomSQLManager(SQLAlchemyManager[_CustomSQLSettings]):
         def get_engine(self) -> AsyncEngine:
             engine = create_async_engine(self.settings.DSN)
-            self.attach_vault_lease(
+            self.attach_credentials(
                 engine,
                 self.settings.VAULT,
                 user_param="username",
@@ -1213,7 +1213,9 @@ async def test_sqlalchemy_manager_attach_vault_lease(
                         == "db-custom"
                     )
                     with pytest.raises(RuntimeError, match="already attached"):
-                        mgr.attach_vault_lease(mgr.engine, "other-role")
+                        mgr.attach_credentials(
+                            mgr.engine, VaultRoleConfig(role="other-role")
+                        )
 
                     do_connect_fn = next(
                         iter(

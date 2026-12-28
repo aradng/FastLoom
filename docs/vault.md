@@ -7,11 +7,12 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 - `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_RABBIT_MOUNT` (`rabbitmq`), `VAULT_DB_ROTATE_RATIO` (`0.5`), `VAULT_DB_FAILURE_BACKOFF` (`30.0`s), `VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s), `VAULT_VERIFY` (`True` or CA bundle path), `VAULT_TIMEOUT` (`5.0`s). Connection/auth fields use `OptionalEnv` / `EnvBackend` (empty env strings normalize to defaults) and reject mutually conflicting auth methods.
 - `fastloom.vault.lifehooks.VaultHandler` — thread-safe `BoundSingleton` supporting tokenless Vault Proxy/Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE` (auto-reloaded on mtime change or `403`), `VAULT_TOKEN`, and AppRole auth (auto-reauthenticated on `403`); KV v2 `read_secret(path, *, mount_point=None, version=None, cached=False)`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `is_lease_valid()`, `revoke_lease()`); static rotated DB creds (`get_static_database_credentials()`); and dynamic RabbitMQ creds (`get_rabbitmq_credentials()`). Fails fast when `VAULT_ADDR` is set and `hvac` is missing or auth fails; stays disabled silently when `VAULT_ADDR` is unset.
 - `fastloom.vault.utils.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`, case-preserving) references in `tenants.yaml`, cached per path.
-- `fastloom.vault.db.VaultDatabaseLease` — loop-free credential manager taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`, `rabbitmq/creds/<role>`) and static (`database/static-creds/<role>`) Vault roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `revoke()` / `revoke_sync()`.
-- `fastloom.vault.redis.VaultRedisCredentialProvider`, `build_vault_redis_pool`, `strip_redis_url_credentials` — loop-free async Redis `CredentialProvider` + connection subclasses + release-event in-place `AUTH` re-authentication for zero-downtime Redis rotation across `RedisHandler` and `setup_http_cache`.
-- `fastloom.db.sql.manager.SQLAlchemyManager.attach_vault_lease` — reusable `do_connect` + shutdown lease revocation helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
-- `fastloom.db.manager.MongoManager` — `BoundSingleton` managing `AsyncMongoClient` + Beanie model bindings with loop-free `CommandListener`-driven zero-downtime client-swap rotation, delayed old-client drain (`MONGO_CLIENT_DRAIN_SECONDS`), and shutdown lease revocation.
-- `fastloom.signals.rabbit.depends.RabbitSubscriber` — supports `RABBIT_VAULT` (Vault `rabbitmq` secrets engine) via a `RobustConnection` subclass that refreshes credentials on every connect/reconnect and revokes the lease after broker shutdown.
+- `fastloom.credentials.CredentialProvider`, `register_credential_factory`, `resolve_credentials` — Vault-free strategy protocol and factory registry injected into SQL, Redis, MongoDB, and RabbitMQ managers so backend modules stay decoupled from `fastloom.vault`.
+- `fastloom.vault.db.VaultDatabaseLease` — loop-free `CredentialProvider` implementation taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`, `rabbitmq/creds/<role>`) and static (`database/static-creds/<role>`) Vault roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `close()` / `revoke()`.
+- `fastloom.cache.credentials.RedisCredentialProvider`, `build_credential_redis_pool`, `strip_redis_url_credentials` — Vault-free async Redis `CredentialProvider` adapter + connection subclasses for `RedisHandler` and `setup_http_cache`.
+- `fastloom.db.sql.manager.SQLAlchemyManager.attach_credentials` — reusable `do_connect` + shutdown close helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
+- `fastloom.db.manager.MongoManager` — `BoundSingleton` managing `AsyncMongoClient` + Beanie model bindings with explicit `rotate(username, password)` hot-swap, reactive auth-failure recovery (`CommandListener.failed` codes `13`/`18`), delayed old-client drain (`MONGO_CLIENT_DRAIN_SECONDS`), and shutdown close.
+- `fastloom.signals.rabbit.depends.RabbitSubscriber` — accepts a `CredentialProvider` (or `RABBIT_VAULT`) via a `RobustConnection` subclass that refreshes credentials on every connect/reconnect and closes owned providers after broker shutdown.
 - `fastloom.vault.schemas.VaultRef`, `VaultRoleConfig`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, role configs, leases, and credentials at the boundary.
 
 ## Setup (Vault Proxy sidecar — recommended)
@@ -88,13 +89,13 @@ default:
   #   mount: database
 ```
 
-`PGManager` delegates to `SQLAlchemyManager.attach_vault_lease(...)`, which fetches credentials from Vault at startup and injects them on every new pool connection via SQLAlchemy's `do_connect` hook—with no background polling loop (cached hits stay in-memory; refreshes are offloaded via `asyncio.to_thread` so Vault I/O never blocks the event loop):
+`PGManager` delegates to `SQLAlchemyManager.attach_credentials(...)`, which resolves `POSTGRES_VAULT` (or an injected `CredentialProvider`) and injects credentials on every new pool connection via SQLAlchemy's `do_connect` hook—with no background polling loop (cached hits stay in-memory; refreshes are offloaded via `asyncio.to_thread` so Vault I/O never blocks the event loop):
 
 - **Dynamic roles (`static: false`, default):** `VaultDatabaseLease` rotates lazily on `do_connect` at `min(ttl * VAULT_DB_ROTATE_RATIO, ttl - pool_recycle)` so pooled connections drain onto the new role before the old lease expires. On transient Vault errors during the overlap window it backs off by `VAULT_DB_FAILURE_BACKOFF` (`30.0`s) and keeps reusing the still-valid lease. Do **not** enable `vault proxy` response caching (`cache {}`) on `database/creds/*`, as proxy caching holds the old lease until `max_ttl` without an overlap window.
 - **Static roles (`static: true`):** `VaultDatabaseLease` caches the rotated password until `ttl - VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s) with the same unexpired backoff fallback; existing database sessions stay alive across password rotations.
-- **Out-of-band revocation recovery:** If a connect fails, `refresh_if_invalid()` verifies the cached dynamic lease against Vault via `sys/leases/lookup` (rate-limited by `VAULT_DB_FAILURE_BACKOFF`) and retries the connect once transparently if Vault confirms the lease was revoked—without minting roles during unrelated database outages.
-- **Other SQL engines (MySQL, MariaDB, ClickHouse, secondary Postgres):** Any custom `SQLAlchemyManager` subclass gets the exact same zero-downtime rotation and shutdown revocation by calling `self.attach_vault_lease(engine, config, pool_recycle=...)` inside `get_engine()` (with optional `user_param` / `password_param` overrides for non-standard DBAPIs).
-- On shutdown, `SQLAlchemyManager.close()` disposes the engine first and then revokes the active (and any still-unexpired prior) dynamic leases.
+- **Out-of-band revocation recovery:** If a connect fails, `on_auth_error()` verifies the cached dynamic lease against Vault via `sys/leases/lookup` (rate-limited by `VAULT_DB_FAILURE_BACKOFF`) and retries the connect once transparently if Vault confirms the lease was revoked—without minting roles during unrelated database outages.
+- **Other SQL engines (MySQL, MariaDB, ClickHouse, secondary Postgres):** Any custom `SQLAlchemyManager` subclass gets the exact same zero-downtime rotation and shutdown cleanup by calling `self.attach_credentials(engine, config_or_provider, pool_recycle=...)` inside `get_engine()` (with optional `user_param` / `password_param` overrides for non-standard DBAPIs).
+- On shutdown, `SQLAlchemyManager.close()` disposes the engine first and then closes owned providers (revoking active and still-unexpired prior dynamic leases).
 
 ## Dynamic & static rotatable Redis credentials (`RedisHandler`)
 
@@ -107,12 +108,11 @@ default:
   REDIS_VAULT: redis-my-service-prod
 ```
 
-`RedisHandler` shares a single `VaultDatabaseLease` across `redis`, `redis_bytes`, `cache_backend`, and `setup_http_cache`:
+`RedisHandler` shares a single `CredentialProvider` (resolved from `REDIS_VAULT` or injected via `credentials=`) across `redis`, `redis_bytes`, `cache_backend`, and `setup_http_cache`—with zero polling and zero per-command listeners:
 
-- **New connections:** Authenticated via `VaultRedisCredentialProvider` (`redis://` and `rediss://`), with one transparent fresh-socket `AuthenticationError` retry backed by `sys/leases/lookup` if a lease was revoked out-of-band.
-- **Live pooled connections (loop-free in-place `AUTH`):** When a connection is released back to the pool after the lease enters its overlap window, an event listener sends `AUTH <username> <password>` in-place on that socket without holding the pool lock or dropping the TCP connection.
-- **Idle connections:** `redis-py`'s `ConnectionPool.ensure_connection()` detects sockets closed by `ACL DELUSER` (TCP FIN) and reconnects with fresh Vault credentials before issuing commands; `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s) runs periodic `PING` checks on idle sockets.
-- **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and `RedisHandler.app_lifespan` closes pools and revokes active dynamic leases on shutdown (re-initializing cleanly on subsequent lifespan cycles). Note: `setup_http_cache` with `REDIS_VAULT` shares `RedisHandler`'s Vault-authenticated pool and requires `fastloom[redis]`.
+- **Connect & reconnect:** Authenticated via `RedisCredentialProvider` (`redis://` and `rediss://`) on every new socket connect/reconnect, with one transparent fresh-socket `AuthenticationError` retry backed by `on_auth_error()` (`sys/leases/lookup`) if a lease was revoked out-of-band.
+- **Idle connections:** `redis-py`'s `ConnectionPool.ensure_connection()` detects closed sockets and reconnects with fresh credentials before issuing commands; `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s) runs `PING` checks on idle sockets.
+- **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and `RedisHandler.app_lifespan` closes pools and revokes owned dynamic leases on shutdown (re-initializing cleanly on subsequent lifespan cycles). Note: `setup_http_cache` with `REDIS_VAULT` shares `RedisHandler`'s authenticated pool and requires `fastloom[redis]`.
 
 ## Dynamic & static rotatable MongoDB credentials (`MongoManager`)
 
@@ -126,11 +126,11 @@ default:
   MONGO_VAULT: mongo-my-service-prod
 ```
 
-Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, `MongoManager` performs loop-free zero-downtime client-swap rotation:
+Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, `MongoManager` performs client-swap rotation with zero polling and zero background timers:
 
-- **Proactive swap:** A PyMongo `CommandListener` checks `VaultDatabaseLease` on commands; once past `VAULT_DB_ROTATE_RATIO`, it builds a fresh `AsyncMongoClient`, verifies `admin.command("ping")`, atomically re-binds all registered Beanie `Document` / `View` / `UnionDoc` models to the new database, and closes the old client after `MONGO_CLIENT_DRAIN_SECONDS` (default `30.0`s) so in-flight cursors finish cleanly.
-- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) trigger `sys/leases/lookup` verification and automatic client swap.
-- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes active and draining clients before revoking Vault leases.
+- **Explicit hot-swap:** Call `await MongoManager.rotate(username, password)` to build a fresh `AsyncMongoClient`, verify `admin.command("ping")`, wait for active `MongoTransactionManager` sessions, atomically re-bind registered Beanie `Document` (including initialized ancestor classes), `View`, and `UnionDoc` models to the new database, and drain the old client for `MONGO_CLIENT_DRAIN_SECONDS` (default `30.0`s).
+- **Reactive auth recovery:** Command auth failures (Mongo error codes `13` / `18`) call `provider.on_auth_error()` (`sys/leases/lookup`) and hot-swap the client automatically when Vault confirms the lease expired or was revoked.
+- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes active and draining clients before closing owned providers.
 
 ## Dynamic RabbitMQ credentials (`RabbitSubscriber`)
 

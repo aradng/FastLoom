@@ -8,13 +8,13 @@ from starlette.types import Lifespan
 
 from fastloom.cache.base import BaseCache, rewrite_cache_meta
 from fastloom.cache.settings import RedisSettings
+from fastloom.credentials import CredentialProvider, resolve_credentials
 from fastloom.extras import (
     AREDIS_OM_INSTALLED,
     REDIS_FASTAPI_INSTALLED,
     REDIS_INSTALLED,
 )
 from fastloom.meta import BoundSingleton
-from fastloom.vault.db import VaultDatabaseLease
 
 if TYPE_CHECKING or AREDIS_OM_INSTALLED:
     from aredis_om import Migrator, get_redis_connection
@@ -24,9 +24,9 @@ if TYPE_CHECKING or REDIS_INSTALLED:
     from redis.asyncio import Redis
     from redis.exceptions import AuthenticationError, ConnectionError
 
-    from fastloom.vault.redis import (
-        VaultRedisCredentialProvider,
-        build_vault_redis_pool,
+    from fastloom.cache.credentials import (
+        RedisCredentialProvider,
+        build_credential_redis_pool,
         strip_redis_url_credentials,
     )
 
@@ -39,43 +39,54 @@ class RedisHandler(BoundSingleton):
     redis: Redis
     redis_bytes: Redis
     cache_backend: CacheBackend
-    _vault_lease: VaultDatabaseLease | None
+    _credentials: CredentialProvider | None
+    _owns_credentials: bool
 
-    def __init__(self, settings: RedisSettings) -> None:
+    def __init__(
+        self,
+        settings: RedisSettings,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> None:
         self.enabled = False
-        self._vault_lease = None
+        self._credentials = None
+        self._owns_credentials = False
         if not AREDIS_OM_INSTALLED:
             super().__init__()
             return
         url = settings.REDIS_URL
-        lease: VaultDatabaseLease | None = None
-        if settings.REDIS_VAULT is not None:
-            lease = VaultDatabaseLease(settings.REDIS_VAULT)
-            self._vault_lease = lease
+        owns = credentials is None and settings.REDIS_VAULT is not None
+        provider = (
+            credentials
+            if credentials is not None
+            else resolve_credentials(settings.REDIS_VAULT)
+        )
+        self._credentials = provider
+        self._owns_credentials = owns
 
         try:
-            if lease is not None:
+            if provider is not None:
                 self.redis = Redis(
-                    connection_pool=build_vault_redis_pool(
+                    connection_pool=build_credential_redis_pool(
                         url,
-                        lease,
+                        provider,
                         decode_responses=True,
                         max_connections=settings.REDIS_MAX_CONNECTIONS,
                         health_check_interval=settings.REDIS_HEALTH_CHECK_INTERVAL,
                     )
                 )
                 self.redis_bytes = Redis(
-                    connection_pool=build_vault_redis_pool(
+                    connection_pool=build_credential_redis_pool(
                         url,
-                        lease,
+                        provider,
                         decode_responses=False,
                         max_connections=settings.REDIS_MAX_CONNECTIONS,
                         health_check_interval=settings.REDIS_HEALTH_CHECK_INTERVAL,
                     )
                 )
                 probe_url = strip_redis_url_credentials(url)
-                provider: VaultRedisCredentialProvider | None = (
-                    VaultRedisCredentialProvider(lease)
+                redis_provider: RedisCredentialProvider | None = (
+                    RedisCredentialProvider(provider)
                 )
             else:
                 self.redis = get_redis_connection(
@@ -90,11 +101,11 @@ class RedisHandler(BoundSingleton):
                     health_check_interval=settings.REDIS_HEALTH_CHECK_INTERVAL,
                 )
                 probe_url = url
-                provider = None
+                redis_provider = None
 
             with SyncRedis.from_url(
                 probe_url,
-                credential_provider=provider,
+                credential_provider=redis_provider,
                 socket_connect_timeout=2.0,
                 socket_timeout=2.0,
             ) as probe:
@@ -110,9 +121,10 @@ class RedisHandler(BoundSingleton):
             if REDIS_FASTAPI_INSTALLED:
                 self.cache_backend = CacheBackend(self.redis)
         except BaseException:
-            if lease is not None:
-                lease.revoke_sync()
-                self._vault_lease = None
+            if owns and provider is not None:
+                provider.close_sync()
+                self._credentials = None
+                self._owns_credentials = False
             raise
         super().__init__()
 
@@ -121,10 +133,15 @@ class RedisHandler(BoundSingleton):
         return cls._self is not None and AREDIS_OM_INSTALLED
 
     @classmethod
-    def ensure_initialized(cls, settings: RedisSettings) -> RedisHandler:
+    def ensure_initialized(
+        cls,
+        settings: RedisSettings,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> RedisHandler:
         if cls._self is not None:
             return cls._self
-        handler = cls(settings)
+        handler = cls(settings, credentials=credentials)
         if cls.is_initialized():
             rewrite_cache_meta(BaseCache, database=handler.redis)
         return handler
@@ -134,8 +151,10 @@ class RedisHandler(BoundSingleton):
         instance = cls._self
         if instance is None:
             return
-        lease = instance._vault_lease
-        instance._vault_lease = None
+        provider = instance._credentials
+        owns = instance._owns_credentials
+        instance._credentials = None
+        instance._owns_credentials = False
         try:
             if AREDIS_OM_INSTALLED:
                 with suppress(Exception):
@@ -147,14 +166,19 @@ class RedisHandler(BoundSingleton):
         finally:
             if cls._self is instance:
                 cls.unbind()
-            if lease is not None:
-                await lease.revoke()
+            if owns and provider is not None:
+                await provider.close()
 
     @classmethod
-    def app_lifespan(cls, settings: RedisSettings) -> Lifespan[Any]:
+    def app_lifespan(
+        cls,
+        settings: RedisSettings,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> Lifespan[Any]:
         @asynccontextmanager
         async def _lifespan(_app: Any) -> AsyncGenerator[None]:
-            handler = cls.ensure_initialized(settings)
+            handler = cls.ensure_initialized(settings, credentials=credentials)
             if handler.enabled and AREDIS_OM_INSTALLED:
                 await Migrator().run()
             try:

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from fastloom.cache.credentials import strip_redis_url_credentials
 from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
 from fastloom.extras import AREDIS_OM_INSTALLED, REDIS_FASTAPI_INSTALLED
@@ -12,7 +13,6 @@ from fastloom.observability.settings import ObservabilitySettings
 from fastloom.settings.base import ProjectSettings
 from fastloom.tenant import Tenant
 from fastloom.tenant.settings import Configs
-from fastloom.vault.redis import strip_redis_url_credentials
 
 if TYPE_CHECKING or REDIS_FASTAPI_INSTALLED:
     from redis_fastapi import FastAPIRedis, get_settings

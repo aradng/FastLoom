@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from fastloom.credentials import CredentialProvider
 from fastloom.extras import REDIS_INSTALLED
-from fastloom.vault.db import VaultDatabaseLease
 
 if TYPE_CHECKING or REDIS_INSTALLED:
     from redis.asyncio import ConnectionPool as AsyncConnectionPool
@@ -18,15 +17,10 @@ if TYPE_CHECKING or REDIS_INSTALLED:
     from redis.asyncio.connection import (
         SSLConnection as AsyncSSLConnection,
     )
-    from redis.credentials import CredentialProvider
-    from redis.event import (
-        AsyncAfterConnectionReleasedEvent,
-        AsyncEventListenerInterface,
-        EventDispatcher,
+    from redis.credentials import (
+        CredentialProvider as RedisBaseCredentialProvider,
     )
-    from redis.exceptions import AuthenticationError, ConnectionError
-
-logger = logging.getLogger(__name__)
+    from redis.exceptions import AuthenticationError
 
 _CREDENTIAL_QUERY_KEYS = frozenset({"username", "password"})
 
@@ -62,17 +56,17 @@ def strip_redis_url_credentials(url: str) -> str:
 
 if TYPE_CHECKING or REDIS_INSTALLED:
 
-    class VaultRedisCredentialProvider(CredentialProvider):
-        def __init__(self, lease: VaultDatabaseLease) -> None:
-            self.lease = lease
+    class RedisCredentialProvider(RedisBaseCredentialProvider):
+        def __init__(self, provider: CredentialProvider) -> None:
+            self.provider = provider
 
         def get_credentials(self) -> tuple[str, str]:
-            return self.lease.get_credentials()
+            return self.provider.get_credentials()
 
         async def get_credentials_async(self) -> tuple[str, str]:
-            return await self.lease.get_credentials_async()
+            return await self.provider.get_credentials_async()
 
-    class _PinnedCredentialProvider(CredentialProvider):
+    class _PinnedCredentialProvider(RedisBaseCredentialProvider):
         def __init__(self, creds: tuple[str, str]) -> None:
             self._creds = creds
 
@@ -82,9 +76,7 @@ if TYPE_CHECKING or REDIS_INSTALLED:
         async def get_credentials_async(self) -> tuple[str, str]:
             return self._creds
 
-    class _VaultConnectionMixin(AsyncAbstractConnection):
-        _vault_creds: tuple[str, str] | None = None
-
+    class _CredentialConnectionMixin(AsyncAbstractConnection):
         async def _base_connect_check_health(
             self, check_health: bool, retry_socket_connect: bool
         ) -> None:
@@ -100,7 +92,7 @@ if TYPE_CHECKING or REDIS_INSTALLED:
             if self.is_connected:
                 return
             provider = self.credential_provider
-            if not isinstance(provider, VaultRedisCredentialProvider):
+            if not isinstance(provider, RedisCredentialProvider):
                 await self._base_connect_check_health(
                     check_health, retry_socket_connect
                 )
@@ -112,11 +104,8 @@ if TYPE_CHECKING or REDIS_INSTALLED:
                     await self._base_connect_check_health(
                         check_health, retry_socket_connect
                     )
-                    self._vault_creds = creds
                 except AuthenticationError:
-                    refreshed = await provider.lease.refresh_if_invalid_async(
-                        *creds
-                    )
+                    refreshed = await provider.provider.on_auth_error(*creds)
                     if refreshed is None:
                         raise
                     self.credential_provider = _PinnedCredentialProvider(
@@ -125,73 +114,20 @@ if TYPE_CHECKING or REDIS_INSTALLED:
                     await self._base_connect_check_health(
                         check_health, retry_socket_connect
                     )
-                    self._vault_creds = refreshed
             finally:
                 self.credential_provider = provider
 
-    class _VaultConnection(_VaultConnectionMixin, AsyncConnection):
+    class _CredentialConnection(_CredentialConnectionMixin, AsyncConnection):
         pass
 
-    class _VaultSSLConnection(_VaultConnectionMixin, AsyncSSLConnection):
+    class _CredentialSSLConnection(
+        _CredentialConnectionMixin, AsyncSSLConnection
+    ):
         pass
 
-    async def _reauth_connection(
-        conn: _VaultConnectionMixin, creds: tuple[str, str]
-    ) -> None:
-        await conn.send_command("AUTH", *creds, check_health=False)
-        try:
-            resp = await conn.read_response()
-        except Exception:
-            raise
-        except BaseException:
-            # NOTE: cannot await disconnect during CancelledError
-            conn._force_disconnect()  # ty: ignore[missing-attribute]
-            raise
-        if resp not in (b"OK", "OK"):
-            raise ConnectionError(
-                "Unexpected reply to AUTH during Vault re-auth"
-            )
-        conn._vault_creds = creds
-
-    class _VaultReAuthListener(AsyncEventListenerInterface):
-        def __init__(self, lease: VaultDatabaseLease) -> None:
-            self._lease = lease
-
-        async def listen(self, event: object) -> None:
-            if not isinstance(event, AsyncAfterConnectionReleasedEvent):
-                return
-            conn = event.connection
-            if not isinstance(conn, _VaultConnectionMixin):
-                return
-            if not conn.is_connected or conn.should_reconnect():
-                return
-            try:
-                current = await self._lease.get_credentials_async()
-            except Exception:
-                logger.warning(
-                    "Vault Redis credential refresh failed for role %s",
-                    self._lease.role,
-                    exc_info=True,
-                )
-                return
-            if conn._vault_creds == current:
-                return
-            try:
-                await _reauth_connection(conn, current)
-            except AuthenticationError:
-                await self._lease.refresh_if_invalid_async(*current)
-                conn.mark_for_reconnect()
-            except Exception:
-                logger.warning(
-                    "Vault Redis re-authentication failed for role %s",
-                    self._lease.role,
-                    exc_info=True,
-                )
-                conn.mark_for_reconnect()
-
-    def build_vault_redis_pool(
+    def build_credential_redis_pool(
         url: str,
-        lease: VaultDatabaseLease,
+        provider: CredentialProvider,
         *,
         decode_responses: bool = True,
         max_connections: int | None = None,
@@ -199,20 +135,15 @@ if TYPE_CHECKING or REDIS_INSTALLED:
     ) -> AsyncConnectionPool:
         clean_url = strip_redis_url_credentials(url)
         conn_cls = (
-            _VaultSSLConnection
+            _CredentialSSLConnection
             if urlsplit(clean_url).scheme.lower() == "rediss"
-            else _VaultConnection
-        )
-        dispatcher = EventDispatcher()
-        dispatcher.register_listeners(
-            {AsyncAfterConnectionReleasedEvent: [_VaultReAuthListener(lease)]}
+            else _CredentialConnection
         )
         return AsyncConnectionPool.from_url(
             clean_url,
             decode_responses=decode_responses,
             max_connections=max_connections,
             health_check_interval=health_check_interval,
-            credential_provider=VaultRedisCredentialProvider(lease),
+            credential_provider=RedisCredentialProvider(provider),
             connection_class=conn_cls,
-            event_dispatcher=dispatcher,
         )

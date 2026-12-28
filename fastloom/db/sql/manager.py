@@ -10,11 +10,10 @@ from fastapi import Depends
 from pydantic import BaseModel
 from starlette.types import Lifespan
 
+from fastloom.credentials import CredentialProvider, resolve_credentials
 from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
-from fastloom.vault.db import VaultDatabaseLease
-from fastloom.vault.schemas import VaultRoleConfig
 
 if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
     from sqlalchemy import event
@@ -33,19 +32,28 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     settings: T
     engine: AsyncEngine
     _session_factory: async_sessionmaker[AsyncSession]
-    _vault_lease: VaultDatabaseLease | None
+    _credentials: CredentialProvider | None
+    _owns_credentials: bool
+    _injected_credentials: CredentialProvider | None
 
-    def __init__(self, settings: T) -> None:
+    def __init__(
+        self,
+        settings: T,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> None:
         self.settings = settings
-        self._vault_lease = None
+        self._credentials = None
+        self._owns_credentials = False
+        self._injected_credentials = credentials
         try:
             self.get_engine()
             self.get_session_factory()
             self.instrument()
         except BaseException:
-            if self._vault_lease is not None:
-                self._vault_lease.revoke_sync()
-                self._vault_lease = None
+            if self._credentials is not None and self._owns_credentials:
+                self._credentials.close_sync()
+                self._credentials = None
             raise
         super().__init__()
 
@@ -53,48 +61,51 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     def get_engine(self) -> AsyncEngine:
         raise NotImplementedError
 
-    def attach_vault_lease(
+    def attach_credentials(
         self,
         engine: AsyncEngine,
-        config: VaultRoleConfig | str,
+        credentials: CredentialProvider | Any,
         *,
         pool_recycle: int | None = None,
         user_param: str = "user",
         password_param: str = "password",
-    ) -> VaultDatabaseLease:
-        if self._vault_lease is not None:
+    ) -> CredentialProvider:
+        if self._credentials is not None:
             raise RuntimeError(
-                "A Vault database lease is already attached to this manager"
+                "A credential provider is already attached to this manager"
             )
         resolved_recycle = (
             pool_recycle
             if pool_recycle is not None
             else getattr(engine.sync_engine.pool, "_recycle", None)
         )
-        lease = VaultDatabaseLease(config, pool_recycle=resolved_recycle)
+        owns = not isinstance(credentials, CredentialProvider)
+        provider = resolve_credentials(
+            credentials, pool_recycle=resolved_recycle
+        )
+        assert provider is not None
 
         @event.listens_for(engine.sync_engine, "do_connect")
-        def _inject_vault_creds(
+        def _inject_credentials(
             dialect: Dialect,
             _conn_rec: ConnectionPoolEntry,
             cargs: Sequence[Any],  # NOTE: DBAPI positional args
             cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
         ) -> Any:
-            creds = lease.get_cached_credentials()
-            if creds is None:
-                creds = await_only(lease.get_credentials_async())
+            creds = await_only(provider.get_credentials_async())
             cparams[user_param], cparams[password_param] = creds
             try:
                 return dialect.connect(*cargs, **cparams)
             except Exception:
-                refreshed = await_only(lease.refresh_if_invalid_async(*creds))
+                refreshed = await_only(provider.on_auth_error(*creds))
                 if refreshed is None:
                     raise
                 cparams[user_param], cparams[password_param] = refreshed
                 return dialect.connect(*cargs, **cparams)
 
-        self._vault_lease = lease
-        return lease
+        self._credentials = provider
+        self._owns_credentials = owns
+        return provider
 
     def _instrument(self) -> None:
         if not OTEL_SQLALCHEMY_INSTALLED:
@@ -117,30 +128,42 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
         instance = cls._self
         if instance is None:
             return
-        lease = instance._vault_lease
-        instance._vault_lease = None
+        provider = instance._credentials
+        owns = instance._owns_credentials
+        instance._credentials = None
+        instance._owns_credentials = False
         try:
             await instance.engine.dispose()
         finally:
             if cls._self is instance:
                 cls.unbind()
-            if lease is not None:
-                await lease.revoke()
+            if owns and provider is not None:
+                await provider.close()
 
     @classmethod
     @asynccontextmanager
-    async def lifespan(cls, settings: T) -> AsyncGenerator[Self]:
-        instance = cls(settings)
+    async def lifespan(
+        cls,
+        settings: T,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> AsyncGenerator[Self]:
+        instance = cls(settings, credentials=credentials)
         try:
             yield instance
         finally:
             await cls.close()
 
     @classmethod
-    def app_lifespan(cls, settings: T) -> Lifespan[Any]:
+    def app_lifespan(
+        cls,
+        settings: T,
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> Lifespan[Any]:
         @asynccontextmanager
         async def _lifespan(_app: Any) -> AsyncGenerator[None]:
-            async with cls.lifespan(settings):
+            async with cls.lifespan(settings, credentials=credentials):
                 yield
 
         return _lifespan
@@ -181,10 +204,15 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
-        if self.settings.POSTGRES_VAULT is not None:
-            self.attach_vault_lease(
+        source = (
+            self._injected_credentials
+            if self._injected_credentials is not None
+            else self.settings.POSTGRES_VAULT
+        )
+        if source is not None:
+            self.attach_credentials(
                 engine,
-                self.settings.POSTGRES_VAULT,
+                source,
                 pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             )
         self.engine = engine
