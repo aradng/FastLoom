@@ -22,6 +22,7 @@ from fastloom.vault.schemas import (
     DatabaseCredentials,
     StaticDatabaseCredentials,
     VaultRef,
+    VaultRoleConfig,
 )
 from fastloom.vault.settings import VaultSettings
 from fastloom.vault.utils import resolve_vault_refs
@@ -158,41 +159,35 @@ def test_vault_settings_validation_and_redaction(
 
 
 def test_postgres_and_db_cred_schemas() -> None:
-    with pytest.raises(ValidationError):
-        PostgresSettings(
-            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_STATIC=True,
-        )
-    with pytest.raises(ValidationError):
-        PostgresSettings(
-            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_ROLE="",
-        )
-    with pytest.raises(ValidationError):
-        PostgresSettings(
-            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_MOUNT="db-pg",
-        )
-    with pytest.raises(ValidationError):
-        PostgresSettings(
-            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_ROLE="pg-role",
-            POSTGRES_VAULT_MOUNT="../sys",
-        )
-    with pytest.raises(ValidationError):
-        PostgresSettings(
-            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_ROLE="   ",
-        )
-    valid = PostgresSettings(
-        POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-        POSTGRES_VAULT_ROLE=" pg-static ",
-        POSTGRES_VAULT_STATIC=True,
-        POSTGRES_VAULT_MOUNT="/db-pg/",
+    dsn = "postgresql+asyncpg://localhost:5432/app"
+    for bad in (
+        "",
+        "   ",
+        {"role": "pg-role", "mount": "../sys"},
+        {"static": True},
+    ):
+        with pytest.raises(ValidationError):
+            PostgresSettings.model_validate(
+                {"POSTGRES_DSN": dsn, "POSTGRES_VAULT": bad}
+            )
+    shorthand = PostgresSettings.model_validate(
+        {"POSTGRES_DSN": dsn, "POSTGRES_VAULT": " pg-role "}
     )
-    assert valid.POSTGRES_VAULT_ROLE == "pg-static"
-    assert valid.POSTGRES_VAULT_STATIC is True
-    assert valid.POSTGRES_VAULT_MOUNT == "db-pg"
+    assert VaultRoleConfig(role="pg-role") == shorthand.POSTGRES_VAULT
+    valid = PostgresSettings.model_validate(
+        {
+            "POSTGRES_DSN": dsn,
+            "POSTGRES_VAULT": {
+                "role": " pg-static ",
+                "static": True,
+                "mount": "/db-pg/",
+            },
+        }
+    )
+    assert (
+        VaultRoleConfig(role="pg-static", static=True, mount="db-pg")
+        == valid.POSTGRES_VAULT
+    )
 
     dyn = DatabaseCredentials.model_validate(
         {
@@ -658,18 +653,18 @@ async def test_vault_database_lease_intermediate_short_ttl_and_revoke_error(
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
 
         mid = VaultDatabaseLease("pg-mid", pool_recycle=1800)
-        now[0] = 2139.0
+        now[0] = 2199.0
         assert mid.get_credentials() == ("mid1", "p1")
-        now[0] = 2140.0
+        now[0] = 2200.0
         assert mid.get_credentials() == ("mid2", "p2")
 
         now[0] = 1000.0
         with caplog.at_level("WARNING"):
             short = VaultDatabaseLease("pg-short", pool_recycle=1800)
-        assert "too short" in caplog.text
-        now[0] = 1449.0
+        assert "incompatible" in caplog.text
+        now[0] = 1899.0
         assert short.get_credentials() == ("short1", "p1")
-        now[0] = 1450.0
+        now[0] = 1900.0
         assert short.get_credentials() == ("short2", "p2")
 
         client.sys.revoke_lease.side_effect = RuntimeError("revoke boom")
@@ -701,7 +696,7 @@ async def test_vault_database_lease_static_and_concurrency() -> None:
         )
 
         static_lease = VaultDatabaseLease(
-            "pg-static", static=True, mount_point="db-custom"
+            VaultRoleConfig(role="pg-static", static=True, mount="db-custom")
         )
         assert (
             client.secrets.database.get_static_credentials.call_args.kwargs[
@@ -767,7 +762,7 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
 
     dyn_settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-        POSTGRES_VAULT_ROLE="pg-role",
+        POSTGRES_VAULT=VaultRoleConfig(role="pg-role"),
     )
     with pytest.raises(RuntimeError, match="Vault is not enabled"):
         PGManager(dyn_settings)
@@ -793,8 +788,7 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
         }
         static_settings = PostgresSettings(
             POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-            POSTGRES_VAULT_ROLE="pg-static",
-            POSTGRES_VAULT_STATIC=True,
+            POSTGRES_VAULT=VaultRoleConfig(role="pg-static", static=True),
         )
         async with PGManager.lifespan(static_settings) as mgr:
             cparams: dict[str, str] = {}
@@ -826,7 +820,7 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
 async def test_pg_manager_lifespan_teardown_and_dispose_error() -> None:
     settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-        POSTGRES_VAULT_ROLE="pg-role",
+        POSTGRES_VAULT=VaultRoleConfig(role="pg-role"),
         POSTGRES_POOL_RECYCLE=900,
     )
     events: list[str] = []
@@ -1044,7 +1038,9 @@ def test_vault_database_lease_static_refresh_if_invalid() -> None:
                 VAULT_DB_FAILURE_BACKOFF=10.0,
             )
         )
-        lease = VaultDatabaseLease("pg-static", static=True)
+        lease = VaultDatabaseLease(
+            VaultRoleConfig(role="pg-static", static=True)
+        )
         assert lease.refresh_if_invalid("su", "sp1") is None
         now[0] = 1011.0
         assert lease.refresh_if_invalid("su", "sp1") == ("su", "sp2")
@@ -1054,7 +1050,7 @@ def test_vault_database_lease_static_refresh_if_invalid() -> None:
 async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
     settings = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-        POSTGRES_VAULT_ROLE="pg-role",
+        POSTGRES_VAULT=VaultRoleConfig(role="pg-role"),
     )
     now = [1000.0]
     with (
@@ -1154,18 +1150,14 @@ async def test_sqlalchemy_manager_attach_vault_lease(
 ) -> None:
     class _CustomSQLSettings(BaseModel):
         DSN: str
-        ROLE: str
-        STATIC: bool = False
-        MOUNT: str = "db-custom"
+        VAULT: VaultRoleConfig
 
     class _CustomSQLManager(SQLAlchemyManager[_CustomSQLSettings]):
         def get_engine(self) -> AsyncEngine:
             engine = create_async_engine(self.settings.DSN)
             self.attach_vault_lease(
                 engine,
-                self.settings.ROLE,
-                static=self.settings.STATIC,
-                mount_point=self.settings.MOUNT,
+                self.settings.VAULT,
                 user_param="username",
                 password_param="secret",
             )
@@ -1174,7 +1166,7 @@ async def test_sqlalchemy_manager_attach_vault_lease(
 
     settings = _CustomSQLSettings(
         DSN="postgresql+asyncpg://localhost:5432/analytics",
-        ROLE="analytics-role",
+        VAULT=VaultRoleConfig(role="analytics-role", mount="db-custom"),
     )
     now = [1000.0]
     with (
@@ -1211,7 +1203,9 @@ async def test_sqlalchemy_manager_attach_vault_lease(
 
             with caplog.at_level("WARNING"):
                 async with _CustomSQLManager.lifespan(settings) as mgr:
-                    assert "pool_recycle (-1s) <= 0" in caplog.text
+                    assert (
+                        "incompatible with pool_recycle (-1s)" in caplog.text
+                    )
                     assert (
                         client.secrets.database.generate_credentials.call_args.kwargs[
                             "mount_point"
@@ -1280,9 +1274,9 @@ async def test_sqlalchemy_manager_attach_vault_lease(
             }
             pg_mount = PostgresSettings(
                 POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-                POSTGRES_VAULT_ROLE="pg-static",
-                POSTGRES_VAULT_STATIC=True,
-                POSTGRES_VAULT_MOUNT="db-pg",
+                POSTGRES_VAULT=VaultRoleConfig(
+                    role="pg-static", static=True, mount="db-pg"
+                ),
             )
             async with PGManager.lifespan(pg_mount):
                 assert (

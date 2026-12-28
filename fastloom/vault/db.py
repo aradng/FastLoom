@@ -4,12 +4,12 @@ import asyncio
 import logging
 import threading
 import time
-import weakref
 
 from fastloom.vault.lifehooks import VaultHandler
 from fastloom.vault.schemas import (
     DatabaseCredentials,
     StaticDatabaseCredentials,
+    VaultRoleConfig,
 )
 
 logger = logging.getLogger(__name__)
@@ -18,50 +18,42 @@ logger = logging.getLogger(__name__)
 class VaultDatabaseLease:
     def __init__(
         self,
-        role: str,
+        config: VaultRoleConfig | str,
         *,
-        static: bool = False,
-        mount_point: str | None = None,
         pool_recycle: int | None = None,
     ) -> None:
+        resolved = (
+            VaultRoleConfig.model_validate(config)
+            if isinstance(config, str)
+            else config
+        )
         if not VaultHandler.enabled:
             raise RuntimeError(
-                f"Vault role {role!r} is configured but Vault is not enabled "
-                "(set VAULT_ADDR)"
+                f"Vault role {resolved.role!r} is configured but Vault is "
+                "not enabled (set VAULT_ADDR)"
             )
-        self.role = role
-        self.static = static
-        self.mount_point = mount_point
+        self.role = resolved.role
+        self.static = resolved.static
+        self.mount_point = resolved.mount
         self._pool_recycle = pool_recycle
         self._lock = threading.Lock()
-        self._async_locks: weakref.WeakKeyDictionary[
-            asyncio.AbstractEventLoop, asyncio.Lock
-        ] = weakref.WeakKeyDictionary()
         self._expires_at = 0.0
         self._rotate_at = 0.0
         self._auth_retry_after = 0.0
         self._prior_leases: list[tuple[str, float]] = []
         self._creds: DatabaseCredentials | StaticDatabaseCredentials
-        if static:
+        if self.static:
             self._record_static(
                 VaultHandler.get_static_database_credentials(
-                    role, mount_point=mount_point
+                    self.role, mount_point=self.mount_point
                 )
             )
         else:
             self._record_dynamic(
                 VaultHandler.get_database_credentials(
-                    role, mount_point=mount_point
+                    self.role, mount_point=self.mount_point
                 )
             )
-
-    def _get_async_lock(self) -> asyncio.Lock:
-        loop = asyncio.get_running_loop()
-        lock = self._async_locks.get(loop)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._async_locks[loop] = lock
-        return lock
 
     def _record_dynamic(
         self, creds: DatabaseCredentials, *, keep_prior: bool = True
@@ -80,30 +72,19 @@ class VaultDatabaseLease:
         self._creds = creds
         ttl = float(creds.lease_duration)
         self._expires_at = now + ttl
-        if self._pool_recycle is None:
-            rotate_after = ttl * 0.5
-        elif self._pool_recycle <= 0:
-            logger.warning(
-                "Vault role %s has pool_recycle (%ds) <= 0; pooled "
-                "connections may outlive the dynamic role",
-                self.role,
-                self._pool_recycle,
-            )
-            rotate_after = ttl * 0.5
-        else:
-            min_overlap = self._pool_recycle + min(60.0, ttl * 0.1)
-            if min_overlap > ttl * 0.75:
+        rotate_after = ttl * VaultHandler.settings.VAULT_DB_ROTATE_RATIO
+        if self._pool_recycle is not None:
+            if self._pool_recycle <= 0 or self._pool_recycle >= ttl:
                 logger.warning(
-                    "Vault role %s lease_duration (%ds) is too short for "
-                    "pool_recycle (%ds); pooled connections may "
-                    "outlive the dynamic role",
+                    "Vault role %s lease_duration (%ds) is incompatible with "
+                    "pool_recycle (%ds); pooled connections may outlive the "
+                    "dynamic role",
                     self.role,
                     creds.lease_duration,
                     self._pool_recycle,
                 )
-                rotate_after = ttl * 0.25
             else:
-                rotate_after = ttl - max(ttl * 0.5, min_overlap)
+                rotate_after = min(rotate_after, ttl - self._pool_recycle)
         self._rotate_at = now + rotate_after
 
     def _record_static(self, creds: StaticDatabaseCredentials) -> None:
@@ -161,11 +142,7 @@ class VaultDatabaseLease:
         cached = self.get_cached_credentials()
         if cached is not None:
             return cached
-        async with self._get_async_lock():
-            cached = self.get_cached_credentials()
-            if cached is not None:
-                return cached
-            return await asyncio.to_thread(self.get_credentials)
+        return await asyncio.to_thread(self.get_credentials)
 
     def refresh_if_invalid(
         self, failed_username: str, failed_password: str
@@ -217,10 +194,9 @@ class VaultDatabaseLease:
     async def refresh_if_invalid_async(
         self, failed_username: str, failed_password: str
     ) -> tuple[str, str] | None:
-        async with self._get_async_lock():
-            return await asyncio.to_thread(
-                self.refresh_if_invalid, failed_username, failed_password
-            )
+        return await asyncio.to_thread(
+            self.refresh_if_invalid, failed_username, failed_password
+        )
 
     def revoke_sync(self) -> None:
         with self._lock:

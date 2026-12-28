@@ -4,13 +4,13 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 
 **Symbols at a glance**
 
-- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_DB_FAILURE_BACKOFF` (`30.0`s), `VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s), `VAULT_VERIFY` (`True` or CA bundle path), `VAULT_TIMEOUT` (`5.0`s). Connection/auth fields use `OptionalEnv` / `EnvBackend` (empty env strings normalize to defaults) and reject mutually conflicting auth methods.
+- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_DB_ROTATE_RATIO` (`0.5`), `VAULT_DB_FAILURE_BACKOFF` (`30.0`s), `VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s), `VAULT_VERIFY` (`True` or CA bundle path), `VAULT_TIMEOUT` (`5.0`s). Connection/auth fields use `OptionalEnv` / `EnvBackend` (empty env strings normalize to defaults) and reject mutually conflicting auth methods.
 - `fastloom.vault.lifehooks.VaultHandler` — thread-safe `BoundSingleton` supporting tokenless Vault Proxy/Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE` (auto-reloaded on mtime change or `403`), `VAULT_TOKEN`, and AppRole auth (auto-reauthenticated on `403`); KV v2 `read_secret(path, *, mount_point=None, version=None, cached=False)`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `is_lease_valid()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and `hvac` is missing or auth fails; stays disabled silently when `VAULT_ADDR` is unset.
 - `fastloom.vault.utils.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`, case-preserving) references in `tenants.yaml`, cached per path.
-- `fastloom.vault.db.VaultDatabaseLease` — loop-free credential manager for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles; rotates lazily with an overlap window, coalesces concurrent async refreshes per event loop (`get_credentials_async()`, `refresh_if_invalid_async()`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `revoke()` / `revoke_sync()`.
-- `fastloom.vault.redis.VaultRedisCredentialProvider`, `build_vault_redis_kwargs`, `strip_redis_url_credentials` — loop-free Redis `CredentialProvider` + connection subclasses + release-event in-place `AUTH` re-authentication for zero-downtime Redis rotation across `RedisHandler` and `setup_http_cache`.
+- `fastloom.vault.db.VaultDatabaseLease` — loop-free credential manager taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `revoke()` / `revoke_sync()`.
+- `fastloom.vault.redis.VaultRedisCredentialProvider`, `build_vault_redis_pool`, `strip_redis_url_credentials` — loop-free async Redis `CredentialProvider` + connection subclasses + release-event in-place `AUTH` re-authentication for zero-downtime Redis rotation across `RedisHandler` and `setup_http_cache`.
 - `fastloom.db.sql.manager.SQLAlchemyManager.attach_vault_lease` — reusable `do_connect` + shutdown lease revocation helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
-- `fastloom.vault.schemas.VaultRef`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, leases, and credentials at the boundary.
+- `fastloom.vault.schemas.VaultRef`, `VaultRoleConfig`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, role configs, leases, and credentials at the boundary.
 
 ## Setup (Vault Proxy sidecar — recommended)
 
@@ -72,40 +72,45 @@ In local development, omit `VAULT_ADDR` and put plain values in `tenants.yaml`�
 
 ## Dynamic & static rotatable SQL credentials (`PGManager` & `SQLAlchemyManager`)
 
-Set `POSTGRES_VAULT_ROLE` (and optionally `POSTGRES_VAULT_STATIC: true` for static rotated roles or `POSTGRES_VAULT_MOUNT` for a non-default database mount) with a credential-free `POSTGRES_DSN`:
+Set `POSTGRES_VAULT` to a Vault role name (shorthand string) or `{role, static, mount}` mapping alongside a credential-free `POSTGRES_DSN`:
 
 ```yaml
 default:
   VAULT_ADDR: http://vault-proxy:8200
   POSTGRES_DSN: postgresql+asyncpg://postgres:5432/my_service
-  POSTGRES_VAULT_ROLE: postgres-my-service-prod
+  POSTGRES_VAULT: postgres-my-service-prod
+  # or:
+  # POSTGRES_VAULT:
+  #   role: postgres-my-service-prod
+  #   static: true
+  #   mount: database
 ```
 
 `PGManager` delegates to `SQLAlchemyManager.attach_vault_lease(...)`, which fetches credentials from Vault at startup and injects them on every new pool connection via SQLAlchemy's `do_connect` hook—with no background polling loop (cached hits stay in-memory; refreshes are offloaded via `asyncio.to_thread` so Vault I/O never blocks the event loop):
 
-- **Dynamic roles (`POSTGRES_VAULT_STATIC: false`, default):** `VaultDatabaseLease` rotates lazily on `do_connect` once the lease enters its overlap window (leaving `> POSTGRES_POOL_RECYCLE` before Vault revokes the previous role, e.g. `default_ttl = 2h` with default `POSTGRES_POOL_RECYCLE = 30m`). Pooled connections drain onto the new role naturally before the old one expires; on transient Vault errors during the overlap window it backs off by `VAULT_DB_FAILURE_BACKOFF` (`30.0`s) and keeps reusing the still-valid lease. Do **not** enable `vault proxy` response caching (`cache {}`) on `database/creds/*`, as proxy caching holds the old lease until `max_ttl` without an overlap window.
-- **Static roles (`POSTGRES_VAULT_STATIC: true`):** `VaultDatabaseLease` caches the rotated password until `ttl - VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s) with the same unexpired backoff fallback; existing database sessions stay alive across password rotations.
+- **Dynamic roles (`static: false`, default):** `VaultDatabaseLease` rotates lazily on `do_connect` at `min(ttl * VAULT_DB_ROTATE_RATIO, ttl - pool_recycle)` so pooled connections drain onto the new role before the old lease expires. On transient Vault errors during the overlap window it backs off by `VAULT_DB_FAILURE_BACKOFF` (`30.0`s) and keeps reusing the still-valid lease. Do **not** enable `vault proxy` response caching (`cache {}`) on `database/creds/*`, as proxy caching holds the old lease until `max_ttl` without an overlap window.
+- **Static roles (`static: true`):** `VaultDatabaseLease` caches the rotated password until `ttl - VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s) with the same unexpired backoff fallback; existing database sessions stay alive across password rotations.
 - **Out-of-band revocation recovery:** If a connect fails, `refresh_if_invalid()` verifies the cached dynamic lease against Vault via `sys/leases/lookup` (rate-limited by `VAULT_DB_FAILURE_BACKOFF`) and retries the connect once transparently if Vault confirms the lease was revoked—without minting roles during unrelated database outages.
-- **Other SQL engines (MySQL, MariaDB, ClickHouse, secondary Postgres):** Any custom `SQLAlchemyManager` subclass gets the exact same zero-downtime rotation and shutdown revocation by calling `self.attach_vault_lease(engine, role, static=..., mount_point=..., pool_recycle=...)` inside `get_engine()` (with optional `user_param` / `password_param` overrides for non-standard DBAPIs).
+- **Other SQL engines (MySQL, MariaDB, ClickHouse, secondary Postgres):** Any custom `SQLAlchemyManager` subclass gets the exact same zero-downtime rotation and shutdown revocation by calling `self.attach_vault_lease(engine, config, pool_recycle=...)` inside `get_engine()` (with optional `user_param` / `password_param` overrides for non-standard DBAPIs).
 - On shutdown, `SQLAlchemyManager.close()` disposes the engine first and then revokes the active (and any still-unexpired prior) dynamic leases.
 
 ## Dynamic & static rotatable Redis credentials (`RedisHandler`)
 
-Set `REDIS_VAULT_ROLE` (and optionally `REDIS_VAULT_STATIC: true` or `REDIS_VAULT_MOUNT`) with a credential-free `REDIS_URL` (any credentials embedded in `REDIS_URL` are stripped automatically when `REDIS_VAULT_ROLE` is set):
+Set `REDIS_VAULT` to a Vault role name or `{role, static, mount}` mapping with a credential-free `REDIS_URL` (any credentials embedded in `REDIS_URL` are stripped automatically when `REDIS_VAULT` is set):
 
 ```yaml
 default:
   VAULT_ADDR: http://vault-proxy:8200
   REDIS_URL: redis://redis:6379/0
-  REDIS_VAULT_ROLE: redis-my-service-prod
+  REDIS_VAULT: redis-my-service-prod
 ```
 
-`RedisHandler` shares a single `VaultDatabaseLease` across `redis`, `redis_bytes`, `sync_redis`, `cache_backend`, and `setup_http_cache`:
+`RedisHandler` shares a single `VaultDatabaseLease` across `redis`, `redis_bytes`, `cache_backend`, and `setup_http_cache`:
 
-- **New connections:** Authenticated via `VaultRedisCredentialProvider` (`redis://` and `rediss://` via `RedisSettings`, plus `unix://` when calling `build_vault_redis_kwargs` directly), with one transparent fresh-socket `AuthenticationError` retry backed by `sys/leases/lookup` if a lease was revoked out-of-band.
+- **New connections:** Authenticated via `VaultRedisCredentialProvider` (`redis://` and `rediss://`), with one transparent fresh-socket `AuthenticationError` retry backed by `sys/leases/lookup` if a lease was revoked out-of-band.
 - **Live pooled connections (loop-free in-place `AUTH`):** When a connection is released back to the pool after the lease enters its overlap window, an event listener sends `AUTH <username> <password>` in-place on that socket without holding the pool lock or dropping the TCP connection.
 - **Idle connections:** `redis-py`'s `ConnectionPool.ensure_connection()` detects sockets closed by `ACL DELUSER` (TCP FIN) and reconnects with fresh Vault credentials before issuing commands; `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s) runs periodic `PING` checks on idle sockets.
-- **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and the launcher lifespan calls `RedisHandler.close()` on shutdown (and re-initializes cleanly on subsequent lifespan cycles) to close pools and revoke active dynamic leases. Note: `setup_http_cache` with `REDIS_VAULT_ROLE` shares `RedisHandler`'s Vault-authenticated pool and requires `fastloom[redis]`.
+- **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and `RedisHandler.app_lifespan` closes pools and revokes active dynamic leases on shutdown (re-initializing cleanly on subsequent lifespan cycles). Note: `setup_http_cache` with `REDIS_VAULT` shares `RedisHandler`'s Vault-authenticated pool and requires `fastloom[redis]`.
 
 Minimum Vault ACL policy for a service using KV v2 + dynamic database/Redis creds (with `token_no_default_policy = true`):
 

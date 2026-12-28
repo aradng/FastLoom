@@ -12,7 +12,6 @@ from granian.constants import Interfaces
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
-from fastloom.cache.base import BaseCache, rewrite_cache_meta
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
@@ -53,34 +52,18 @@ logger: Logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    if (
-        isinstance(Configs[RedisSettings].general, RedisSettings)
-        and not RedisHandler.is_initialized()
-    ):
-        handler = RedisHandler.ensure_initialized(
-            Configs[RedisSettings].general
-        )
-        if RedisHandler.is_initialized():
-            rewrite_cache_meta(BaseCache, database=handler.redis)
-            Configs.cache_enabled = handler.enabled
-
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
-
-    if Configs.cache_enabled:
-        from aredis_om import Migrator
-
-        await Migrator().run()
-
-    try:
-        yield
-    finally:
-        await RedisHandler.close()
+    yield
 
 
 def _lifespans(service_app: Any) -> list[Any]:
     lifespans: list[Any] = [lifespan]
+    if isinstance(Configs[RedisSettings].general, RedisSettings):
+        lifespans.append(
+            RedisHandler.app_lifespan(Configs[RedisSettings].general)
+        )
     if POSTGRES_INSTALLED and isinstance(
         Configs[PostgresSettings].general, PostgresSettings
     ):
@@ -191,7 +174,6 @@ def app():
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
-    RedisHandler.close_sync()
     Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,

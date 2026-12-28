@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,20 +9,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hvac.exceptions import InvalidRequest
 from pydantic import ValidationError
-from redis import ConnectionPool as SyncConnectionPool
-from redis import Redis as SyncRedis
-from redis.asyncio import ConnectionPool as AsyncConnectionPool
 from redis.asyncio import Redis as AsyncRedis
 from redis.asyncio.connection import Connection as AsyncConnection
-from redis.connection import Connection as SyncConnection
-from redis.event import (
-    AfterConnectionReleasedEvent,
-    AsyncAfterConnectionReleasedEvent,
-)
+from redis.event import AsyncAfterConnectionReleasedEvent
 from redis.exceptions import AuthenticationError, ConnectionError
 
 import fastloom.cache.http as http
-import fastloom.launcher.main as launcher_main
 from fastloom.cache.healthcheck import (
     RedisConnectionError,
     check_redis_connection,
@@ -31,23 +22,18 @@ from fastloom.cache.healthcheck import (
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
-from fastloom.launcher.schemas import App
 from fastloom.observability.settings import ObservabilitySettings
 from fastloom.vault.db import VaultDatabaseLease
 from fastloom.vault.lifehooks import VaultHandler
 from fastloom.vault.redis import (
     VaultRedisCredentialProvider,
-    _VaultAsyncConnection,
-    _VaultAsyncReAuthListener,
-    _VaultAsyncSSLConnection,
-    _VaultAsyncUnixConnection,
-    _VaultSyncConnection,
-    _VaultSyncReAuthListener,
-    _VaultSyncSSLConnection,
-    _VaultSyncUnixConnection,
-    build_vault_redis_kwargs,
+    _VaultConnection,
+    _VaultReAuthListener,
+    _VaultSSLConnection,
+    build_vault_redis_pool,
     strip_redis_url_credentials,
 )
+from fastloom.vault.schemas import VaultRoleConfig
 from fastloom.vault.settings import VaultSettings
 
 _VAULT_ENV_VARS = (
@@ -85,7 +71,6 @@ def _clean_singletons(monkeypatch: pytest.MonkeyPatch):
         try:
             yield
         finally:
-            RedisHandler.close_sync()
             http_settings.url = orig_url
             http_settings.max_connections = orig_max
             http_settings.prefix = orig_prefix
@@ -102,8 +87,7 @@ class _MiniRespServer:
 
     async def start(self) -> None:
         self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
-        sock = self._server.sockets[0]
-        self.port = sock.getsockname()[1]
+        self.port = self._server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
         for writer in list(self._writers):
@@ -169,18 +153,9 @@ class _MiniRespServer:
 
 
 def test_redis_settings_vault_validation() -> None:
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_STATIC=True)
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_MOUNT="db-redis")
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_ROLE="")
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_ROLE="   ")
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_ROLE="r", REDIS_VAULT_MOUNT="")
-    with pytest.raises(ValidationError):
-        RedisSettings(REDIS_VAULT_ROLE="r", REDIS_VAULT_MOUNT="../sys")
+    for bad in ("", "   ", {"static": True}, {"role": "r", "mount": "../sys"}):
+        with pytest.raises(ValidationError):
+            RedisSettings.model_validate({"REDIS_VAULT": bad})
     with pytest.raises(ValidationError):
         RedisSettings(REDIS_HEALTH_CHECK_INTERVAL=-1)
 
@@ -190,16 +165,23 @@ def test_redis_settings_vault_validation() -> None:
         ).REDIS_HEALTH_CHECK_INTERVAL
         == 0
     )
-    valid = RedisSettings(
-        REDIS_URL="redis://redis:6379/0",
-        REDIS_VAULT_ROLE=" redis-role ",
-        REDIS_VAULT_STATIC=True,
-        REDIS_VAULT_MOUNT="/db-redis/",
-        REDIS_HEALTH_CHECK_INTERVAL=15,
+    shorthand = RedisSettings.model_validate({"REDIS_VAULT": " redis-role "})
+    assert VaultRoleConfig(role="redis-role") == shorthand.REDIS_VAULT
+    valid = RedisSettings.model_validate(
+        {
+            "REDIS_URL": "redis://redis:6379/0",
+            "REDIS_VAULT": {
+                "role": " redis-role ",
+                "static": True,
+                "mount": "/db-redis/",
+            },
+            "REDIS_HEALTH_CHECK_INTERVAL": 15,
+        }
     )
-    assert valid.REDIS_VAULT_ROLE == "redis-role"
-    assert valid.REDIS_VAULT_STATIC is True
-    assert valid.REDIS_VAULT_MOUNT == "db-redis"
+    assert (
+        VaultRoleConfig(role="redis-role", static=True, mount="db-redis")
+        == valid.REDIS_VAULT
+    )
     assert valid.REDIS_HEALTH_CHECK_INTERVAL == 15
 
 
@@ -218,14 +200,6 @@ def test_redis_settings_vault_validation() -> None:
             "rediss://[::1]:6380/0?db=2",
         ),
         (
-            "unix:///tmp/redis.sock?password=pw&db=0",
-            "unix:///tmp/redis.sock?db=0",
-        ),
-        (
-            "UNIX:///tmp/redis.sock?password=pw#frag",
-            "unix:///tmp/redis.sock#frag",
-        ),
-        (
             "redis://redis:6379/0?password=pw&ssl=",
             "redis://redis:6379/0?ssl=",
         ),
@@ -236,77 +210,29 @@ def test_strip_redis_url_credentials(raw: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("url", "async_", "expected_cls", "expected_url"),
+    ("url", "expected_cls"),
     [
-        (
-            "redis://u:p@host:6379/0",
-            True,
-            _VaultAsyncConnection,
-            "redis://host:6379/0",
-        ),
-        (
-            "rediss://u:p@host:6379/0",
-            True,
-            _VaultAsyncSSLConnection,
-            "rediss://host:6379/0",
-        ),
-        (
-            "unix:///tmp/redis.sock?password=p",
-            True,
-            _VaultAsyncUnixConnection,
-            "unix:///tmp/redis.sock",
-        ),
-        (
-            "redis://u:p@host:6379/0",
-            False,
-            _VaultSyncConnection,
-            "redis://host:6379/0",
-        ),
-        (
-            "rediss://u:p@host:6379/0",
-            False,
-            _VaultSyncSSLConnection,
-            "rediss://host:6379/0",
-        ),
-        (
-            "unix:///tmp/redis.sock?password=p",
-            False,
-            _VaultSyncUnixConnection,
-            "unix:///tmp/redis.sock",
-        ),
+        ("redis://u:p@host:6379/0", _VaultConnection),
+        ("rediss://u:p@host:6379/0", _VaultSSLConnection),
     ],
 )
-def test_build_vault_redis_kwargs_selects_scheme_classes(
-    url: str, async_: bool, expected_cls: type, expected_url: str
+def test_build_vault_redis_pool_selects_scheme_class(
+    url: str, expected_cls: type
 ) -> None:
     with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
         gen = mock_cls.return_value.secrets.database.generate_credentials
         gen.return_value = _dyn_creds("u1", "p1", "l1")
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
         lease = VaultDatabaseLease("redis-role")
-        clean_url, kwargs = build_vault_redis_kwargs(url, lease, async_=async_)
-        assert clean_url == expected_url
-        assert kwargs["connection_class"] is expected_cls
-        assert isinstance(
-            kwargs["credential_provider"], VaultRedisCredentialProvider
-        )
-        if async_:
-            client = AsyncRedis(
-                connection_pool=AsyncConnectionPool.from_url(
-                    clean_url, **kwargs
-                )
-            )
-        else:
-            client = SyncRedis(
-                connection_pool=SyncConnectionPool.from_url(
-                    clean_url, **kwargs
-                )
-            )
-        conn = client.connection_pool.make_connection()
+        pool = build_vault_redis_pool(url, lease)
+        conn = pool.make_connection()
         assert isinstance(conn, expected_cls)
+        assert isinstance(
+            conn.credential_provider, VaultRedisCredentialProvider
+        )
 
 
-async def test_real_tcp_async_redis_rotation_and_revocation_recovery() -> None:
+async def test_real_tcp_redis_rotation_and_revocation_recovery() -> None:
     server = _MiniRespServer({("u1", "p1")})
     await server.start()
     now = [1000.0]
@@ -330,12 +256,10 @@ async def test_real_tcp_async_redis_rotation_and_revocation_recovery() -> None:
                 )
             )
             lease = VaultDatabaseLease("redis-role")
-            url, kwargs = build_vault_redis_kwargs(
-                f"redis://127.0.0.1:{server.port}/0", lease, async_=True
+            pool = build_vault_redis_pool(
+                f"redis://127.0.0.1:{server.port}/0", lease
             )
-            redis = AsyncRedis(
-                connection_pool=AsyncConnectionPool.from_url(url, **kwargs),
-            )
+            redis = AsyncRedis(connection_pool=pool)
             try:
                 assert await redis.ping() is True
                 assert server.connections == 1
@@ -349,7 +273,7 @@ async def test_real_tcp_async_redis_rotation_and_revocation_recovery() -> None:
 
                 server.valid_creds.clear()
                 server.valid_creds.add(("u3", "p3"))
-                await redis.connection_pool.disconnect()
+                await pool.disconnect()
                 client.sys.read_lease.side_effect = InvalidRequest("revoked")
                 now[0] = 3031.0
                 assert await redis.ping() is True
@@ -357,62 +281,7 @@ async def test_real_tcp_async_redis_rotation_and_revocation_recovery() -> None:
                 assert server.auth_log[-2:] == [("u2", "p2"), ("u3", "p3")]
             finally:
                 await redis.aclose()
-                await redis.connection_pool.aclose()
-    finally:
-        await server.stop()
-
-
-async def test_real_tcp_sync_redis_rotation_and_revocation_recovery() -> None:
-    server = _MiniRespServer({("u1", "p1")})
-    await server.start()
-    now = [1000.0]
-    try:
-        with (
-            patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
-            patch(
-                "fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]
-            ),
-        ):
-            client = mock_cls.return_value
-            client.secrets.database.generate_credentials.side_effect = [
-                _dyn_creds("u1", "p1", "l1"),
-                _dyn_creds("u2", "p2", "l2"),
-                _dyn_creds("u3", "p3", "l3"),
-            ]
-            VaultHandler(
-                VaultSettings(
-                    VAULT_ADDR="http://vault-proxy:8200",
-                    VAULT_DB_FAILURE_BACKOFF=30.0,
-                )
-            )
-            lease = VaultDatabaseLease("redis-role")
-            url, kwargs = build_vault_redis_kwargs(
-                f"redis://127.0.0.1:{server.port}/0", lease, async_=False
-            )
-            sync_redis = SyncRedis(
-                connection_pool=SyncConnectionPool.from_url(url, **kwargs)
-            )
-            try:
-                assert await asyncio.to_thread(sync_redis.ping) is True
-                assert server.connections == 1
-
-                server.valid_creds.add(("u2", "p2"))
-                now[0] = 3000.0
-                assert await asyncio.to_thread(sync_redis.ping) is True
-                assert server.connections == 1
-                assert server.auth_log == [("u1", "p1"), ("u2", "p2")]
-
-                server.valid_creds.clear()
-                server.valid_creds.add(("u3", "p3"))
-                sync_redis.connection_pool.disconnect()
-                client.sys.read_lease.side_effect = InvalidRequest("revoked")
-                now[0] = 3031.0
-                assert await asyncio.to_thread(sync_redis.ping) is True
-                assert server.connections == 3
-                assert server.auth_log[-2:] == [("u2", "p2"), ("u3", "p3")]
-            finally:
-                sync_redis.close()
-                sync_redis.connection_pool.disconnect()
+                await pool.aclose()
     finally:
         await server.stop()
 
@@ -428,7 +297,7 @@ async def test_connect_check_health_valid_lease_and_passthrough() -> None:
         lease = VaultDatabaseLease("redis-role")
         provider = VaultRedisCredentialProvider(lease)
 
-        conn = _VaultAsyncConnection(credential_provider=provider)
+        conn = _VaultConnection(credential_provider=provider)
         with (
             patch.object(
                 AsyncConnection,
@@ -442,7 +311,7 @@ async def test_connect_check_health_valid_lease_and_passthrough() -> None:
         assert conn.credential_provider is provider
         assert client.secrets.database.generate_credentials.call_count == 1
 
-        plain_conn = _VaultAsyncConnection()
+        plain_conn = _VaultConnection()
         with patch.object(
             AsyncConnection, "connect_check_health", new_callable=AsyncMock
         ) as mock_super:
@@ -453,30 +322,8 @@ async def test_connect_check_health_valid_lease_and_passthrough() -> None:
             check_health=False, retry_socket_connect=False
         )
 
-        sync_conn = _VaultSyncConnection(credential_provider=provider)
-        with (
-            patch.object(
-                SyncConnection,
-                "connect_check_health",
-                side_effect=AuthenticationError("WRONGPASS"),
-            ),
-            pytest.raises(AuthenticationError),
-        ):
-            sync_conn.connect_check_health(check_health=False)
-        assert sync_conn.credential_provider is provider
-        assert client.secrets.database.generate_credentials.call_count == 1
 
-        plain_sync = _VaultSyncConnection()
-        with patch.object(SyncConnection, "connect_check_health") as mock_sync:
-            plain_sync.connect_check_health(
-                check_health=False, retry_socket_connect=False
-            )
-        mock_sync.assert_called_once_with(
-            check_health=False, retry_socket_connect=False
-        )
-
-
-async def test_async_reauth_listener_edge_cases(
+async def test_reauth_listener_edge_cases(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     now = [1000.0]
@@ -496,14 +343,14 @@ async def test_async_reauth_listener_edge_cases(
             )
         )
         lease = VaultDatabaseLease("redis-role")
-        listener = _VaultAsyncReAuthListener(lease)
+        listener = _VaultReAuthListener(lease)
 
         await listener.listen(object())
         await listener.listen(
             AsyncAfterConnectionReleasedEvent(AsyncConnection())
         )
 
-        conn = _VaultAsyncConnection(
+        conn = _VaultConnection(
             credential_provider=VaultRedisCredentialProvider(lease)
         )
         conn_dyn = cast(Any, conn)
@@ -557,73 +404,10 @@ async def test_async_reauth_listener_edge_cases(
         assert "credential refresh failed" in caplog.text
 
 
-def test_sync_reauth_listener_edge_cases(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    now = [1000.0]
-    with (
-        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
-        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
-    ):
-        client = mock_cls.return_value
-        client.secrets.database.generate_credentials.side_effect = [
-            _dyn_creds("u1", "p1", "l1"),
-            _dyn_creds("u2", "p2", "l2"),
-        ]
-        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
-        lease = VaultDatabaseLease("redis-role")
-        listener = _VaultSyncReAuthListener(lease)
-
-        listener.listen(object())
-        listener.listen(AfterConnectionReleasedEvent(SyncConnection()))
-
-        conn = _VaultSyncConnection(
-            credential_provider=VaultRedisCredentialProvider(lease)
-        )
-        conn_dyn = cast(Any, conn)
-        conn._vault_creds = ("old", "pw")
-        conn_dyn._sock = object()
-        conn_dyn.send_command = MagicMock()
-        conn_dyn.read_response = MagicMock(return_value=b"ERR")
-
-        with caplog.at_level("WARNING"):
-            listener.listen(AfterConnectionReleasedEvent(conn))
-        assert "re-authentication failed" in caplog.text
-        assert conn_dyn.should_reconnect() is True
-
-        conn_dyn._should_reconnect = False
-        client.sys.read_lease.side_effect = InvalidRequest("revoked")
-        conn_dyn.read_response = MagicMock(
-            side_effect=AuthenticationError("WRONGPASS")
-        )
-        listener.listen(AfterConnectionReleasedEvent(conn))
-        assert conn_dyn.should_reconnect() is True
-        assert lease.get_cached_credentials() == ("u2", "p2")
-
-        conn_dyn._should_reconnect = False
-        conn_dyn.read_response = MagicMock(side_effect=KeyboardInterrupt())
-        with (
-            patch.object(conn, "disconnect") as mock_disc,
-            pytest.raises(KeyboardInterrupt),
-        ):
-            listener.listen(AfterConnectionReleasedEvent(conn))
-        mock_disc.assert_called_once()
-
-        now[0] = 99999.0
-        client.secrets.database.generate_credentials.side_effect = (
-            RuntimeError("vault down")
-        )
-        caplog.clear()
-        with caplog.at_level("WARNING"):
-            listener.listen(AfterConnectionReleasedEvent(conn))
-        assert "credential refresh failed" in caplog.text
-
-
 async def test_redis_handler_vault_lifecycle_static_and_failures() -> None:
     vault_settings = RedisSettings(
         REDIS_URL="redis://ignored:ignored@localhost:6379/0",
-        REDIS_VAULT_ROLE="redis-role",
-        REDIS_VAULT_MOUNT="db-redis",
+        REDIS_VAULT=VaultRoleConfig(role="redis-role", mount="db-redis"),
         REDIS_HEALTH_CHECK_INTERVAL=20,
     )
 
@@ -643,12 +427,10 @@ async def test_redis_handler_vault_lifecycle_static_and_failures() -> None:
                 "fastloom.cache.lifehooks.SyncRedis.ping",
                 side_effect=AuthenticationError("WRONGPASS"),
             ),
-            patch("fastloom.cache.lifehooks.SyncRedis.close") as mock_sclose,
             pytest.raises(AuthenticationError),
         ):
             RedisHandler(vault_settings)
         assert RedisHandler.is_initialized() is False
-        mock_sclose.assert_called_once()
         client.sys.revoke_lease.assert_called_once_with(lease_id="rl1")
 
         client.sys.revoke_lease.reset_mock()
@@ -677,15 +459,12 @@ async def test_redis_handler_vault_lifecycle_static_and_failures() -> None:
         }
         static_settings = RedisSettings(
             REDIS_URL="redis://localhost:6379/0",
-            REDIS_VAULT_ROLE="redis-static",
-            REDIS_VAULT_STATIC=True,
-            REDIS_VAULT_MOUNT="db-redis",
-        )
-        with (
-            patch(
-                "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
+            REDIS_VAULT=VaultRoleConfig(
+                role="redis-static", static=True, mount="db-redis"
             ),
-            patch("aredis_om.Migrator.run", new_callable=AsyncMock),
+        )
+        with patch(
+            "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
         ):
             handler = RedisHandler(static_settings)
         assert handler.enabled is True
@@ -706,13 +485,10 @@ async def test_redis_healthcheck_bound_unbound_and_timeout() -> None:
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
         settings = RedisSettings(
             REDIS_URL="redis://localhost:6379/0",
-            REDIS_VAULT_ROLE="redis-role",
+            REDIS_VAULT=VaultRoleConfig(role="redis-role"),
         )
-        with (
-            patch(
-                "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
-            ),
-            patch("aredis_om.Migrator.run", new_callable=AsyncMock),
+        with patch(
+            "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
         ):
             handler = RedisHandler(settings)
 
@@ -754,7 +530,7 @@ async def test_redis_healthcheck_bound_unbound_and_timeout() -> None:
     mock_from_url.assert_called_once()
 
 
-def test_http_cache_vault_pool_lifespan_and_multi_cycle_reinit(
+def test_http_cache_vault_pool_and_redis_app_lifespan_multi_cycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
@@ -766,7 +542,7 @@ def test_http_cache_vault_pool_lifespan_and_multi_cycle_reinit(
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
         settings = RedisSettings(
             REDIS_URL="redis://old:pw@cache-host:6379/2",
-            REDIS_VAULT_ROLE="redis-role",
+            REDIS_VAULT=VaultRoleConfig(role="redis-role"),
         )
 
         configs = MagicMock()
@@ -781,14 +557,7 @@ def test_http_cache_vault_pool_lifespan_and_multi_cycle_reinit(
         ):
             setup_http_cache(FastAPI(), settings)
 
-        @asynccontextmanager
-        async def _inner_lifespan(_app: FastAPI):
-            try:
-                yield {"custom": True}
-            finally:
-                await RedisHandler.close()
-
-        app = FastAPI(lifespan=_inner_lifespan)
+        app = FastAPI(lifespan=RedisHandler.app_lifespan(settings))
         setup_http_cache(app, settings)
         setup_http_cache(app, settings)
         assert http.get_settings().url == "redis://cache-host:6379/2"
@@ -797,8 +566,9 @@ def test_http_cache_vault_pool_lifespan_and_multi_cycle_reinit(
             patch(
                 "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
             ),
-            patch("aredis_om.Migrator.run", new_callable=AsyncMock),
+            patch("fastloom.cache.lifehooks.Migrator") as mock_migrator,
         ):
+            mock_migrator.return_value.run = AsyncMock()
             with TestClient(app):
                 first_pool = RedisHandler.redis_bytes.connection_pool
                 assert (
@@ -816,47 +586,8 @@ def test_http_cache_vault_pool_lifespan_and_multi_cycle_reinit(
                     is second_pool
                 )
             assert RedisHandler.is_initialized() is False
-            assert client.sys.revoke_lease.call_count == 2
-
-
-def test_launcher_lifespan_closes_and_reinitializes_redis(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
-        client = mock_cls.return_value
-        client.secrets.database.generate_credentials.side_effect = [
-            _dyn_creds("ru1", "rp1", "rl-l1"),
-            _dyn_creds("ru2", "rp2", "rl-l2"),
-        ]
-        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
-        settings = RedisSettings(
-            REDIS_URL="redis://localhost:6379/0",
-            REDIS_VAULT_ROLE="redis-role",
-        )
-        monkeypatch.setattr(launcher_main, "get_app", lambda: App())
-        monkeypatch.setattr(launcher_main, "init_streams", lambda _m: None)
-        launcher_configs = MagicMock()
-        launcher_configs.__getitem__.return_value.general = settings
-        launcher_configs.cache_enabled = False
-        monkeypatch.setattr(launcher_main, "Configs", launcher_configs)
-
-        launcher_app = FastAPI(lifespan=launcher_main.lifespan)
-        with (
-            patch(
-                "fastloom.cache.lifehooks.SyncRedis.ping", return_value=True
-            ),
-            patch("aredis_om.Migrator.run", new_callable=AsyncMock),
-        ):
-            with TestClient(launcher_app):
-                assert RedisHandler.is_initialized() is True
-            assert RedisHandler.is_initialized() is False
-            with TestClient(launcher_app):
-                assert RedisHandler.is_initialized() is True
-            assert RedisHandler.is_initialized() is False
-        assert [
-            c.kwargs["lease_id"]
-            for c in client.sys.revoke_lease.call_args_list
-        ] == [
-            "rl-l1",
-            "rl-l2",
-        ]
+            assert [
+                c.kwargs["lease_id"]
+                for c in client.sys.revoke_lease.call_args_list
+            ] == ["rl-1", "rl-2"]
+            assert mock_migrator.return_value.run.await_count == 2

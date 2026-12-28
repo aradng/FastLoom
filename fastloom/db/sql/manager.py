@@ -14,6 +14,7 @@ from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
 from fastloom.vault.db import VaultDatabaseLease
+from fastloom.vault.schemas import VaultRoleConfig
 
 if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
     from sqlalchemy import event
@@ -55,10 +56,8 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     def attach_vault_lease(
         self,
         engine: AsyncEngine,
-        role: str,
+        config: VaultRoleConfig | str,
         *,
-        static: bool = False,
-        mount_point: str | None = None,
         pool_recycle: int | None = None,
         user_param: str = "user",
         password_param: str = "password",
@@ -72,12 +71,7 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
             if pool_recycle is not None
             else getattr(engine.sync_engine.pool, "_recycle", None)
         )
-        lease = VaultDatabaseLease(
-            role,
-            static=static,
-            mount_point=mount_point,
-            pool_recycle=resolved_recycle,
-        )
+        lease = VaultDatabaseLease(config, pool_recycle=resolved_recycle)
 
         @event.listens_for(engine.sync_engine, "do_connect")
         def _inject_vault_creds(
@@ -187,12 +181,10 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
-        if self.settings.POSTGRES_VAULT_ROLE is not None:
+        if self.settings.POSTGRES_VAULT is not None:
             self.attach_vault_lease(
                 engine,
-                self.settings.POSTGRES_VAULT_ROLE,
-                static=self.settings.POSTGRES_VAULT_STATIC,
-                mount_point=self.settings.POSTGRES_VAULT_MOUNT,
+                self.settings.POSTGRES_VAULT,
                 pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             )
         self.engine = engine

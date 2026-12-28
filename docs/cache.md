@@ -4,8 +4,8 @@ Fastloom uses Redis for two distinct purposes: a per-tenant settings cache (and 
 
 **Symbols at a glance**
 
-- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, `sync_redis`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence), `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s), `REDIS_VAULT_ROLE` (None), `REDIS_VAULT_STATIC` (False), `REDIS_VAULT_MOUNT` (None) — see [vault.md](vault.md) for rotatable Vault Redis credentials.
-- `fastloom.cache.lifehooks.RedisHandler` — singleton holding sync + async (decoded and raw-bytes) `Redis` clients, `cache_backend` (see [HTTP response caching](#http-response-caching)), and `close()` / `close_sync()` / `is_initialized()` / `ensure_initialized()` lifecycle helpers.
+- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence), `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s), `REDIS_VAULT` (`VaultRoleConfig | None`, default `None`) — see [vault.md](vault.md) for rotatable Vault Redis credentials.
+- `fastloom.cache.lifehooks.RedisHandler` — singleton holding async (`redis` decoded + `redis_bytes` raw bytes) `Redis` clients, `cache_backend` (see [HTTP response caching](#http-response-caching)), and `app_lifespan()` / `close()` / `is_initialized()` / `ensure_initialized()` lifecycle helpers.
 - `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `http-cache` extra).
 - `fastloom.cache.base.BaseCache` — `redis-om` `JsonModel` base.
 - `fastloom.cache.base.BaseTenantSettingCache` — settings cache row (`id` primary key).
@@ -46,7 +46,6 @@ class RedisHandler(BoundSingleton):
     enabled: bool = False
     redis: Redis             # redis.asyncio.Redis, decode_responses=True
     redis_bytes: Redis       # redis.asyncio.Redis, decode_responses=False
-    sync_redis: SyncRedis    # redis.Redis (sync)
 ```
 
 Read directly from the singleton anywhere downstream:
@@ -56,7 +55,6 @@ from fastloom.cache.lifehooks import RedisHandler
 
 if RedisHandler.enabled:
     await RedisHandler.redis.set("key", "value")
-    RedisHandler.sync_redis.get("key")
 ```
 
 `redis` decodes responses to `str` — it backs `redis-om` and is the right choice for everyday string/hash/JSON commands. `redis_bytes` is undecoded and exists specifically for raw binary payloads (e.g. a serialized Arrow/IPC buffer) where UTF-8 decoding would corrupt the data.
@@ -105,7 +103,7 @@ The launcher's lifespan runs `await aredis_om.Migrator().run()` when `cache_enab
 
 ## HTTP response caching
 
-Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured (or shares `RedisHandler.redis_bytes.connection_pool` when `REDIS_VAULT_ROLE` is set — see [vault.md](vault.md)). `fastapi-redis-sdk` ships in the `http-cache` extra — install `fastloom[redis,http-cache]` alongside `class Settings(..., RedisSettings, ...)`, and the launcher wires it automatically. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
+Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured (or shares `RedisHandler.redis_bytes.connection_pool` when `REDIS_VAULT` is set — see [vault.md](vault.md)). `fastapi-redis-sdk` ships in the `http-cache` extra — install `fastloom[redis,http-cache]` alongside `class Settings(..., RedisSettings, ...)`, and the launcher wires it automatically. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
 
 The launcher points the SDK's own key prefix at `Configs[ProjectSettings].general.PROJECT_NAME` (instead of its default `redis:fastapi`), so cache keys are namespaced per service — required since multiple fastloom services typically share one Redis instance.
 

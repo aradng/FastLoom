@@ -41,6 +41,21 @@ VaultRole = Annotated[
 VaultMount = Annotated[str, AfterValidator(_validate_vault_mount)]
 
 
+class VaultRoleConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: VaultRole
+    static: bool = False
+    mount: VaultMount | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_role_str(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return {"role": value}
+        return value
+
+
 class VaultRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

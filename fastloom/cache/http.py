@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from fastloom.cache.base import BaseCache, rewrite_cache_meta
 from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
 from fastloom.extras import AREDIS_OM_INSTALLED, REDIS_FASTAPI_INSTALLED
@@ -40,10 +39,7 @@ def _attach_shared_vault_pool_lifespan(
 
     @asynccontextmanager
     async def wrapped(inner_app: FastAPI) -> AsyncGenerator[Any, None]:
-        was_initialized = RedisHandler.is_initialized()
         handler = RedisHandler.ensure_initialized(settings)
-        if not was_initialized:
-            rewrite_cache_meta(BaseCache, database=handler.redis)
         ps = _PoolState()
         ps.async_pool = handler.redis_bytes.connection_pool
         inner_app.state._redis = ps
@@ -64,15 +60,15 @@ def setup_http_cache(app: FastAPI, general: BaseModel) -> None:
     settings = get_settings()
     settings.url = (
         strip_redis_url_credentials(general.REDIS_URL)
-        if general.REDIS_VAULT_ROLE is not None
+        if general.REDIS_VAULT is not None
         else general.REDIS_URL
     )
     settings.max_connections = general.REDIS_MAX_CONNECTIONS
     settings.prefix = f"{Configs[ProjectSettings].general.PROJECT_NAME}:http"
-    if general.REDIS_VAULT_ROLE is not None:
+    if general.REDIS_VAULT is not None:
         if not AREDIS_OM_INSTALLED:
             raise RuntimeError(
-                "REDIS_VAULT_ROLE with setup_http_cache requires "
+                "REDIS_VAULT with setup_http_cache requires "
                 "fastloom[redis] (aredis_om) so RedisHandler can share its "
                 "Vault-authenticated pool"
             )
