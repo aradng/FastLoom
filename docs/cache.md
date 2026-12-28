@@ -5,7 +5,8 @@ Fastloom uses Redis for two distinct purposes: a per-tenant settings cache (and 
 **Symbols at a glance**
 
 - `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence), `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s), `REDIS_VAULT` (`VaultRoleConfig | None`, default `None`) — see [vault.md](vault.md) for rotatable Vault Redis credentials.
-- `fastloom.cache.lifehooks.RedisHandler` — singleton holding async (`redis` decoded + `redis_bytes` raw bytes) `Redis` clients, `cache_backend` (see [HTTP response caching](#http-response-caching)), and `app_lifespan()` / `close()` / `is_initialized()` / `ensure_initialized()` lifecycle helpers.
+- `fastloom.cache.lifehooks.RedisHandler` — singleton holding async (`redis` decoded + `redis_bytes` raw bytes) `Redis` clients, `cache_backend` (see [HTTP response caching](#http-response-caching)), and `app_lifespan(settings, *, credentials=None)` / `close()` / `is_initialized()` / `ensure_initialized(settings, *, credentials=None)` lifecycle helpers.
+- `fastloom.cache.credentials` — Vault-free `RedisCredentialProvider`, `build_credential_redis_pool`, and `strip_redis_url_credentials` helpers for `CredentialProvider`-backed Redis pools.
 - `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `http-cache` extra).
 - `fastloom.cache.base.BaseCache` — `redis-om` `JsonModel` base.
 - `fastloom.cache.base.BaseTenantSettingCache` — settings cache row (`id` primary key).

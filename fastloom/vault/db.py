@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 
+from fastloom.credentials import Credentials
 from fastloom.vault.lifehooks import VaultHandler
 from fastloom.vault.schemas import (
     DatabaseCredentials,
@@ -191,9 +192,9 @@ class VaultDatabaseLease:
                 return None
             return self._creds.username, self._creds.password
 
-    async def refresh_if_invalid_async(
+    async def on_auth_error(
         self, failed_username: str, failed_password: str
-    ) -> tuple[str, str] | None:
+    ) -> Credentials | None:
         return await asyncio.to_thread(
             self.refresh_if_invalid, failed_username, failed_password
         )
@@ -222,3 +223,6 @@ class VaultDatabaseLease:
 
     async def revoke(self) -> None:
         await asyncio.to_thread(self.revoke_sync)
+
+    close_sync = revoke_sync
+    close = revoke

@@ -5,6 +5,7 @@ import pytest
 
 _AFFECTED_PREFIXES = (
     "aio_pika",
+    "aredis_om",
     "confluent_kafka",
     "faststream",
     "hvac",
@@ -12,12 +13,10 @@ _AFFECTED_PREFIXES = (
     "redis",
     "redis_fastapi",
     "fastloom.extras",
+    "fastloom.credentials",
     "fastloom.signals",
     "fastloom.vault",
-    "fastloom.cache.settings",
-    "fastloom.cache.lifehooks",
-    "fastloom.cache.healthcheck",
-    "fastloom.cache.http",
+    "fastloom.cache",
     "fastloom.flags",
     "fastloom.db.sql",
     "fastloom.tenant.depends",
@@ -28,6 +27,7 @@ _AFFECTED_PREFIXES = (
 )
 
 _MODULES = (
+    "fastloom.credentials",
     "fastloom.signals.rabbit.depends",
     "fastloom.signals.rabbit.middlewares",
     "fastloom.signals.rabbit.healthcheck",
@@ -38,8 +38,8 @@ _MODULES = (
     "fastloom.vault.lifehooks",
     "fastloom.vault.utils",
     "fastloom.vault.db",
-    "fastloom.vault.redis",
     "fastloom.cache.settings",
+    "fastloom.cache.credentials",
     "fastloom.cache.lifehooks",
     "fastloom.cache.healthcheck",
     "fastloom.cache.http",
@@ -62,7 +62,7 @@ _MISSING = {
     "no-broker": ("faststream",),
     "no-vault": ("hvac",),
     "no-unleash": ("UnleashClient",),
-    "no-redis": ("redis",),
+    "no-redis": ("redis", "aredis_om"),
     "no-redis-fastapi": ("redis_fastapi",),
 }
 
@@ -89,11 +89,15 @@ def missing(request):
     finally:
         _drop_affected_modules()
         sys.modules.update(saved)
+        for name, mod in saved.items():
+            parent_name, sep, attr = name.rpartition(".")
+            if sep and (parent := sys.modules.get(parent_name)) is not None:
+                setattr(parent, attr, mod)
 
 
 @pytest.mark.parametrize(
     "missing", _MISSING.values(), ids=_MISSING.keys(), indirect=True
 )
-@pytest.mark.parametrize("module_name", _MODULES)
-def test_importable_when_optional_dep_missing(missing, module_name):
-    importlib.import_module(module_name)
+def test_importable_when_optional_dep_missing(missing):
+    for module_name in _MODULES:
+        importlib.import_module(module_name)
