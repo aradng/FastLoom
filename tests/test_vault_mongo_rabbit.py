@@ -26,7 +26,7 @@ from fastloom.db.manager import MongoManager, _AuthFailureListener
 from fastloom.db.settings import MongoSettings
 from fastloom.db.transactions import MongoTransactionManager, with_transaction
 from fastloom.launcher.settings import LauncherSettings
-from fastloom.launcher.utils import reload_app
+from fastloom.launcher.utils import reload_app, reload_marker_path
 from fastloom.signals.rabbit.depends import (
     RabbitSubscriber,
     RabbitSubscriptable,
@@ -49,6 +49,7 @@ _VAULT_ENV_VARS = (
     "VAULT_DB_MOUNT",
     "VAULT_RABBIT_MOUNT",
     "FASTLOOM_GRANIAN_PID",
+    "FASTLOOM_RELOAD_GEN",
 )
 
 
@@ -150,23 +151,37 @@ def test_mongo_rabbit_launcher_settings_and_credential_registry() -> None:
         resolve_credentials(object())
 
 
-def test_reload_app_gating(monkeypatch: pytest.MonkeyPatch) -> None:
-    with patch("fastloom.launcher.utils.os.kill") as mock_kill:
-        assert reload_app() is False
-        mock_kill.assert_not_called()
+def test_reload_app_gating_and_dedup(monkeypatch: pytest.MonkeyPatch) -> None:
+    ppid = os.getppid()
+    try:
+        with patch("fastloom.launcher.utils.os.kill") as mock_kill:
+            assert reload_app() is False
+            mock_kill.assert_not_called()
 
-        monkeypatch.setenv("FASTLOOM_GRANIAN_PID", "not-a-pid")
-        assert reload_app() is False
-        mock_kill.assert_not_called()
+            monkeypatch.setenv("FASTLOOM_GRANIAN_PID", "not-a-pid")
+            assert reload_app() is False
+            mock_kill.assert_not_called()
 
-        monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(os.getppid() + 999))
-        assert reload_app() is False
-        mock_kill.assert_not_called()
+            monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(ppid + 999))
+            assert reload_app() is False
+            mock_kill.assert_not_called()
 
-        ppid = os.getppid()
-        monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(ppid))
-        assert reload_app() is True
-        mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
+            monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(ppid))
+            monkeypatch.setenv("FASTLOOM_RELOAD_GEN", "0")
+            assert reload_app() is True
+            mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
+
+            # Second worker in the same generation is deduplicated atomically
+            assert reload_app() is False
+            mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
+
+            # Next generation can trigger reload again
+            monkeypatch.setenv("FASTLOOM_RELOAD_GEN", "1")
+            assert reload_app() is True
+            assert mock_kill.call_count == 2
+    finally:
+        for gen in ("0", "1"):
+            reload_marker_path(ppid, gen).unlink(missing_ok=True)
 
 
 async def test_mongo_manager_vault_lifecycle_reuse_and_sighup_recovery(

@@ -3,6 +3,7 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
@@ -100,6 +101,13 @@ def setup_brokers() -> None:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
 
 
+def reload_marker_path(master_pid: int, generation: str) -> Path:
+    return (
+        Path(tempfile.gettempdir())
+        / f"fastloom-reload-{master_pid}-{generation}"
+    )
+
+
 def reload_app() -> bool:
     master_pid = os.environ.get("FASTLOOM_GRANIAN_PID")
     if not master_pid:
@@ -110,6 +118,16 @@ def reload_app() -> bool:
         return False
     if pid != os.getppid():
         return False
+    generation = os.environ.get("FASTLOOM_RELOAD_GEN", "0")
+    marker = reload_marker_path(pid, generation)
+    try:
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    except OSError:
+        pass
+    else:
+        os.close(fd)
     os.kill(pid, signal.SIGHUP)
     return True
 

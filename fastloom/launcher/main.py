@@ -29,6 +29,7 @@ from fastloom.launcher.utils import (
     get_app,
     get_settings_cls,
     get_tenant_cls,
+    reload_marker_path,
     setup_brokers,
 )
 from fastloom.logging.lifehooks import setup_logging
@@ -178,8 +179,10 @@ def app():
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
-    os.environ["FASTLOOM_GRANIAN_PID"] = str(os.getpid())
-    Granian(
+    master_pid = os.getpid()
+    os.environ["FASTLOOM_GRANIAN_PID"] = str(master_pid)
+    os.environ["FASTLOOM_RELOAD_GEN"] = "0"
+    server = Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,
         port=launcher_settings.APP_PORT,
@@ -198,4 +201,21 @@ def main():
         workers_lifetime=launcher_settings.WORKERS_LIFETIME,
         reload=launcher_settings.DEBUG,
         factory=True,
-    ).serve()
+    )
+
+    @server.on_reload
+    def _advance_reload_generation() -> None:
+        current = int(os.environ.get("FASTLOOM_RELOAD_GEN", "0"))
+        os.environ["FASTLOOM_RELOAD_GEN"] = str(current + 1)
+        if current > 0:
+            reload_marker_path(master_pid, str(current - 1)).unlink(
+                missing_ok=True
+            )
+
+    @server.on_shutdown
+    def _cleanup_reload_markers() -> None:
+        current = int(os.environ.get("FASTLOOM_RELOAD_GEN", "0"))
+        for gen in range(max(0, current - 1), current + 1):
+            reload_marker_path(master_pid, str(gen)).unlink(missing_ok=True)
+
+    server.serve()
