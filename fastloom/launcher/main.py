@@ -15,6 +15,9 @@ from starlette.routing import Route
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
+from fastloom.db.sql.manager import PGManager
+from fastloom.db.sql.settings import PostgresSettings
+from fastloom.extras import SQLALCHEMY_INSTALLED
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -50,12 +53,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await service_app.load()
     init_streams(service_app.stream_models)
 
+    postgres_ready = False
+    if SQLALCHEMY_INSTALLED and isinstance(
+        Configs[PostgresSettings].general, PostgresSettings
+    ):
+        PGManager(Configs[PostgresSettings].general)
+        postgres_ready = True
+
     if Configs.cache_enabled:
         from aredis_om import Migrator
 
         await Migrator().run()
 
-    yield
+    try:
+        yield
+    finally:
+        if postgres_ready:
+            await PGManager.close()
 
 
 @lru_cache

@@ -17,3 +17,7 @@ ASYNCPG_INSTALLED = is_installed("asyncpg") and is_installed(
     "opentelemetry.instrumentation.asyncpg"
 )
 OPENAI_INSTALLED = is_installed("openai")
+SQLALCHEMY_INSTALLED = is_installed("sqlalchemy")
+OTEL_SQLALCHEMY_INSTALLED = is_installed(
+    "opentelemetry.instrumentation.sqlalchemy"
+)
