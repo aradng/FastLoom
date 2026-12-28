@@ -1,6 +1,6 @@
 [project]
 name = "fastloom"
-version = "0.6.9"
+version = "0.6.10"
 description = "Core package"
 authors = []
 readme = "README.md"
@@ -49,6 +49,10 @@ http-cache = ["fastapi-redis-sdk[otel]>=0.10.0,<0.11.0"]
 fastapi = []
 
 mongo = ["beanie>=2.2.1,<3.0.0", "logfire[pymongo]>=6.3.0,<7.0.0"]
+postgres = [
+    "sqlalchemy[postgresql-asyncpg]>=2.0.49,<3.0.0",
+    "logfire[sqlalchemy,asyncpg]>=6.3.0,<7.0.0",
+]
 celery = ["celery>=5.5.3,<6.0.0", "logfire[celery]>=6.3.0,<7.0.0"]
 httpx = []
 requests = ["requests>=2.32.0,<3.0.0", "logfire[requests]>=6.3.0,<7.0.0"]
