@@ -2,10 +2,10 @@ from typing import Annotated, Self
 
 from pydantic import AnyUrl, BaseModel, Field, TypeAdapter, UrlConstraints
 
-VaultUrl = Annotated[
+VaultDsn = Annotated[
     AnyUrl, UrlConstraints(allowed_schemes=["vault"], host_required=True)
 ]
-_VAULT_URL_ADAPTER = TypeAdapter(VaultUrl)
+_VAULT_DSN_ADAPTER = TypeAdapter(VaultDsn)
 
 
 class VaultRef(BaseModel):
@@ -16,7 +16,7 @@ class VaultRef(BaseModel):
 
     @classmethod
     def parse(cls, raw: str) -> Self:
-        url = _VAULT_URL_ADAPTER.validate_python(raw)
+        url = _VAULT_DSN_ADAPTER.validate_python(raw)
         if not url.fragment:
             raise ValueError(
                 f"Invalid Vault reference {raw!r}; "
