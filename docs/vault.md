@@ -4,11 +4,11 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 
 **Symbols at a glance**
 
-- `fastloom.vault.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True`). Connection/auth fields use `EnvBackend`.
-- `fastloom.vault.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `read_secret_cached()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and auth fails; stays disabled silently when `VAULT_ADDR` is unset.
-- `fastloom.vault.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`) references in `tenants.yaml`, cached per path.
-- `fastloom.vault.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles.
-- `fastloom.vault.DatabaseCredentials` / `StaticDatabaseCredentials` — typed Pydantic models for dynamic and static rotated credentials.
+- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True`). Connection/auth fields use `EnvBackend`.
+- `fastloom.vault.lifehooks.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `read_secret_cached()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and auth fails; stays disabled silently when `VAULT_ADDR` is unset.
+- `fastloom.vault.lifehooks.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`) references in `tenants.yaml`, cached per path.
+- `fastloom.vault.db.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles.
+- `fastloom.vault.schemas.DatabaseCredentials` / `StaticDatabaseCredentials` — typed Pydantic models for dynamic and static rotated credentials.
 
 ## Setup (Vault Agent TCP proxy — recommended)
 
@@ -46,7 +46,7 @@ uv add "fastloom[vault]"
 # settings.py
 from fastloom.db.sql import PostgresSettings
 from fastloom.settings.general import BaseGeneralSettings
-from fastloom.vault import VaultSettings
+from fastloom.vault.settings import VaultSettings
 
 
 class Settings(BaseGeneralSettings, VaultSettings, PostgresSettings):
@@ -109,7 +109,7 @@ path "sys/leases/revoke" {
 ## Runtime API
 
 ```python
-from fastloom.vault import VaultHandler
+from fastloom.vault.lifehooks import VaultHandler
 
 secret = VaultHandler.read_secret("assistant/prod")
 creds = VaultHandler.get_database_credentials("postgres-assistant-prod")
