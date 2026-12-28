@@ -890,7 +890,7 @@ otel = [
 
 [[package]]
 name = "fastloom"
-version = "0.6.7"
+version = "0.6.8"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },
@@ -900,7 +900,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "jdatetime" },
     { name = "jinja2" },
-    { name = "logfire", extra = ["asgi", "celery", "fastapi", "httpx", "pymongo", "redis", "requests", "system-metrics"] },
+    { name = "logfire", extra = ["asgi", "fastapi", "httpx", "system-metrics"] },
     { name = "opentelemetry-distro" },
     { name = "opentelemetry-exporter-otlp" },
     { name = "orjson" },
@@ -915,6 +915,7 @@ dependencies = [
 [package.optional-dependencies]
 celery = [
     { name = "celery" },
+    { name = "logfire", extra = ["celery"] },
 ]
 dev = [
     { name = "ipykernel" },
@@ -922,6 +923,9 @@ dev = [
     { name = "prek" },
     { name = "ruff" },
     { name = "ty" },
+]
+http-cache = [
+    { name = "fastapi-redis-sdk", extra = ["otel"] },
 ]
 kafka = [
     { name = "faststream", extra = ["confluent", "otel"] },
@@ -931,6 +935,7 @@ mcp = [
 ]
 mongo = [
     { name = "beanie" },
+    { name = "logfire", extra = ["pymongo"] },
 ]
 openai = [
     { name = "openai" },
@@ -943,11 +948,12 @@ rabbit = [
     { name = "opentelemetry-instrumentation-aio-pika" },
 ]
 redis = [
-    { name = "fastapi-redis-sdk", extra = ["otel"] },
     { name = "faststream", extra = ["redis"] },
+    { name = "logfire", extra = ["redis"] },
     { name = "redis-om" },
 ]
 requests = [
+    { name = "logfire", extra = ["requests"] },
     { name = "requests" },
 ]
 test = [
@@ -993,7 +999,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1.0,<9.0.0" },
     { name = "deepdiff", marker = "extra == 'test'", specifier = ">=9.0.0,<10.0.0" },
     { name = "fastapi", specifier = ">=0.168.4,<1" },
-    { name = "fastapi-redis-sdk", extras = ["otel"], marker = "extra == 'redis'", specifier = ">=0.10.0,<0.11.0" },
+    { name = "fastapi-redis-sdk", extras = ["otel"], marker = "extra == 'http-cache'", specifier = ">=0.10.0,<0.11.0" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.11,<5.0.0" },
     { name = "faststream", extras = ["otel", "confluent"], marker = "extra == 'kafka'", specifier = ">=0.7.9,<1.0.0" },
     { name = "faststream", extras = ["otel", "rabbit"], marker = "extra == 'rabbit'", specifier = ">=0.7.9,<1.0.0" },
@@ -1004,7 +1010,11 @@ requires-dist = [
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.30.0,<8.0.0" },
     { name = "jdatetime", specifier = ">=4.1.1,<7.0.0" },
     { name = "jinja2", specifier = ">=3.1.6,<4.0.0" },
-    { name = "logfire", extras = ["system-metrics", "fastapi", "asgi", "celery", "httpx", "requests", "redis", "pymongo"], specifier = ">=6.3.0,<7.0.0" },
+    { name = "logfire", extras = ["celery"], marker = "extra == 'celery'", specifier = ">=6.3.0,<7.0.0" },
+    { name = "logfire", extras = ["pymongo"], marker = "extra == 'mongo'", specifier = ">=6.3.0,<7.0.0" },
+    { name = "logfire", extras = ["redis"], marker = "extra == 'redis'", specifier = ">=6.3.0,<7.0.0" },
+    { name = "logfire", extras = ["requests"], marker = "extra == 'requests'", specifier = ">=6.3.0,<7.0.0" },
+    { name = "logfire", extras = ["system-metrics", "httpx", "fastapi", "asgi"], specifier = ">=6.3.0,<7.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.19,<3.0.0" },
     { name = "openai", marker = "extra == 'openai'", specifier = ">=1,<4" },
     { name = "opentelemetry-distro" },
@@ -1031,7 +1041,7 @@ requires-dist = [
     { name = "ty", marker = "extra == 'dev'", specifier = ">=1.5,<2.0.0" },
     { name = "typing-extensions", specifier = ">=4.14.1,<5.0.0" },
 ]
-provides-extras = ["rabbit", "kafka", "redis", "fastapi", "mongo", "celery", "httpx", "requests", "openai", "mcp", "policy", "dev", "test"]
+provides-extras = ["rabbit", "kafka", "redis", "http-cache", "fastapi", "mongo", "celery", "httpx", "requests", "openai", "mcp", "policy", "dev", "test"]
 
 [package.metadata.requires-dev]
 dev = [

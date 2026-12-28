@@ -1,6 +1,6 @@
 [project]
 name = "fastloom"
-version = "0.6.7"
+version = "0.6.8"
 description = "Core package"
 authors = []
 readme = "README.md"
@@ -23,7 +23,7 @@ dependencies = [
     "click>=8.1.0,<9.0.0",
     "orjson>=3.10.14,<4.0.0",
     "pyyaml>=6.0.2,<7.0.0",
-    "logfire[system-metrics,fastapi,asgi,celery,httpx,requests,redis,pymongo]>=6.3.0,<7.0.0",
+    "logfire[system-metrics,httpx,fastapi,asgi]>=6.3.0,<7.0.0",
     "sentry-sdk>=3.1.0,<4.0.0",
     "opentelemetry-distro",
     "opentelemetry-exporter-otlp",
@@ -43,14 +43,15 @@ kafka = [
 redis = [
     "faststream[redis]>=0.7.9,<1.0.0",
     "redis-om>=1.2.0,<2.0",
-    "fastapi-redis-sdk[otel]>=0.10.0,<0.11.0",
+    "logfire[redis]>=6.3.0,<7.0.0",
 ]
+http-cache = ["fastapi-redis-sdk[otel]>=0.10.0,<0.11.0"]
 fastapi = []
 
-mongo = ["beanie>=2.2.1,<3.0.0"]
-celery = ["celery>=5.5.3,<6.0.0"]
+mongo = ["beanie>=2.2.1,<3.0.0", "logfire[pymongo]>=6.3.0,<7.0.0"]
+celery = ["celery>=5.5.3,<6.0.0", "logfire[celery]>=6.3.0,<7.0.0"]
 httpx = []
-requests = ["requests>=2.32.0,<3.0.0"]
+requests = ["requests>=2.32.0,<3.0.0", "logfire[requests]>=6.3.0,<7.0.0"]
 openai = ["openai>=1,<4"]
 mcp = ["fastmcp (>=4.2.11,<5.0.0)"]
 policy = ["starlette>=0.40.0,<2.0.0"]
