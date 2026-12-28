@@ -1,7 +1,21 @@
-from granian.constants import HTTPModes
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, Field
 
 from fastloom.settings.utils import EnvBackend, EnvDefault
+
+if TYPE_CHECKING:
+    from granian.constants import HTTPModes
+else:
+    try:
+        from granian.constants import HTTPModes
+    except ImportError:
+        from enum import StrEnum
+
+        class HTTPModes(StrEnum):
+            auto = "auto"
+            http1 = "1"
+            http2 = "2"
 
 
 class LauncherSettings(BaseModel):

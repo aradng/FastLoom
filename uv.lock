@@ -894,7 +894,7 @@ version = "0.6.7"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },
-    { name = "granian", extra = ["reload", "uvloop"] },
+    { name = "click" },
     { name = "httpx2" },
     { name = "jdatetime" },
     { name = "jinja2" },
@@ -922,6 +922,7 @@ dev = [
 ]
 fastapi = [
     { name = "fastapi" },
+    { name = "granian", extra = ["reload", "uvloop"] },
     { name = "python-multipart" },
 ]
 kafka = [
@@ -937,7 +938,6 @@ openai = [
     { name = "openai" },
 ]
 policy = [
-    { name = "click" },
     { name = "starlette" },
 ]
 rabbit = [
@@ -992,7 +992,7 @@ requires-dist = [
     { name = "babel", specifier = ">=2.17.0,<3.0.0" },
     { name = "beanie", marker = "extra == 'mongo'", specifier = ">=2.2.1,<3.0.0" },
     { name = "celery", marker = "extra == 'celery'", specifier = ">=5.5.3,<6.0.0" },
-    { name = "click", marker = "extra == 'policy'", specifier = ">=8.1.0,<9.0.0" },
+    { name = "click", specifier = ">=8.1.0,<9.0.0" },
     { name = "deepdiff", marker = "extra == 'test'", specifier = ">=9.0.0,<10.0.0" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.168.4,<1" },
     { name = "fastapi-redis-sdk", extras = ["otel"], marker = "extra == 'redis'", specifier = ">=0.10.0,<0.11.0" },
@@ -1001,7 +1001,7 @@ requires-dist = [
     { name = "faststream", extras = ["otel", "rabbit"], marker = "extra == 'rabbit'", specifier = ">=0.7.9,<1.0.0" },
     { name = "faststream", extras = ["redis"], marker = "extra == 'redis'", specifier = ">=0.7.9,<1.0.0" },
     { name = "freezegun", marker = "extra == 'test'", specifier = ">=1.5.5,<2.0.0" },
-    { name = "granian", extras = ["reload", "uvloop"], specifier = ">=2.8.0,<3.0.0" },
+    { name = "granian", extras = ["reload", "uvloop"], marker = "extra == 'fastapi'", specifier = ">=2.8.0,<3.0.0" },
     { name = "httpx2", specifier = ">=2.10.0,<3.0.0" },
     { name = "ipykernel", marker = "extra == 'dev'", specifier = ">=6.30.0,<8.0.0" },
     { name = "jdatetime", specifier = ">=4.1.1,<7.0.0" },
