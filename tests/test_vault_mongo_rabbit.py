@@ -124,7 +124,7 @@ def test_mongo_rabbit_launcher_settings_and_credential_registry() -> None:
     assert launcher.WORKERS_LIFETIME == 1800
     assert launcher.RESPAWN_INTERVAL == 5.0
     with pytest.raises(ValidationError):
-        LauncherSettings(WORKERS_LIFETIME=0)
+        LauncherSettings(WORKERS_LIFETIME=59)
     with pytest.raises(ValidationError):
         LauncherSettings(RESPAWN_INTERVAL=-1.0)
 
