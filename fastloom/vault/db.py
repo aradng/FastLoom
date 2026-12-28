@@ -13,9 +13,6 @@ from fastloom.vault.schemas import (
 
 logger = logging.getLogger(__name__)
 
-_FAILURE_BACKOFF_SECONDS = 30.0
-_STATIC_REFRESH_MARGIN_SECONDS = 5.0
-
 
 class VaultDatabaseLease:
     def __init__(
@@ -86,7 +83,9 @@ class VaultDatabaseLease:
         self._creds = creds
         ttl = float(creds.ttl)
         self._expires_at = now + ttl
-        self._rotate_at = now + max(ttl - _STATIC_REFRESH_MARGIN_SECONDS, 0.0)
+        self._rotate_at = now + max(
+            ttl - VaultHandler.settings.VAULT_DB_STATIC_REFRESH_MARGIN, 0.0
+        )
 
     def get_cached_credentials(self) -> tuple[str, str] | None:
         with self._lock:
@@ -116,7 +115,8 @@ class VaultDatabaseLease:
                 failed_at = time.monotonic()
                 if failed_at < self._expires_at:
                     self._rotate_at = min(
-                        failed_at + _FAILURE_BACKOFF_SECONDS,
+                        failed_at
+                        + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF,
                         self._expires_at,
                     )
                     logger.warning(

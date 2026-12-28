@@ -544,7 +544,12 @@ async def test_vault_database_lease_dynamic_overlap_and_backoff(
             "lease_duration": 7200,
             "renewable": True,
         }
-        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
+        VaultHandler(
+            VaultSettings(
+                VAULT_ADDR="http://vault-proxy:8200",
+                VAULT_DB_FAILURE_BACKOFF=15.0,
+            )
+        )
 
         lease = VaultDatabaseLease("pg-role", pool_recycle=1800)
         assert lease.get_cached_credentials() == ("u1", "p1")
@@ -563,11 +568,11 @@ async def test_vault_database_lease_dynamic_overlap_and_backoff(
             assert lease.get_credentials() == ("u1", "p1")
         assert "reusing active credentials" in caplog.text
 
-        now[0] = 4610.0
+        now[0] = 4614.0
         assert lease.get_cached_credentials() == ("u1", "p1")
         assert client.secrets.database.generate_credentials.call_count == 2
 
-        now[0] = 4630.0
+        now[0] = 4615.0
         client.secrets.database.generate_credentials.side_effect = None
         client.secrets.database.generate_credentials.return_value = {
             "data": {"username": "u2", "password": "p2"},
@@ -668,7 +673,12 @@ async def test_vault_database_lease_static_and_concurrency() -> None:
                 "ttl": 100,
             }
         }
-        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
+        VaultHandler(
+            VaultSettings(
+                VAULT_ADDR="http://vault-proxy:8200",
+                VAULT_DB_STATIC_REFRESH_MARGIN=10.0,
+            )
+        )
 
         static_lease = VaultDatabaseLease(
             "pg-static", static=True, mount_point="db-custom"
@@ -679,11 +689,11 @@ async def test_vault_database_lease_static_and_concurrency() -> None:
             ]
             == "db-custom"
         )
-        now[0] = 1090.0
+        now[0] = 1089.0
         assert static_lease.get_credentials() == ("static_u", "sp1")
         assert client.secrets.database.get_static_credentials.call_count == 1
 
-        now[0] = 1096.0
+        now[0] = 1091.0
         client.secrets.database.get_static_credentials.side_effect = (
             RuntimeError("hiccup")
         )
