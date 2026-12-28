@@ -4,12 +4,14 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 
 **Symbols at a glance**
 
-- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_DB_ROTATE_RATIO` (`0.5`), `VAULT_DB_FAILURE_BACKOFF` (`30.0`s), `VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s), `VAULT_VERIFY` (`True` or CA bundle path), `VAULT_TIMEOUT` (`5.0`s). Connection/auth fields use `OptionalEnv` / `EnvBackend` (empty env strings normalize to defaults) and reject mutually conflicting auth methods.
-- `fastloom.vault.lifehooks.VaultHandler` — thread-safe `BoundSingleton` supporting tokenless Vault Proxy/Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE` (auto-reloaded on mtime change or `403`), `VAULT_TOKEN`, and AppRole auth (auto-reauthenticated on `403`); KV v2 `read_secret(path, *, mount_point=None, version=None, cached=False)`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `is_lease_valid()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and `hvac` is missing or auth fails; stays disabled silently when `VAULT_ADDR` is unset.
+- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_RABBIT_MOUNT` (`rabbitmq`), `VAULT_DB_ROTATE_RATIO` (`0.5`), `VAULT_DB_FAILURE_BACKOFF` (`30.0`s), `VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s), `VAULT_VERIFY` (`True` or CA bundle path), `VAULT_TIMEOUT` (`5.0`s). Connection/auth fields use `OptionalEnv` / `EnvBackend` (empty env strings normalize to defaults) and reject mutually conflicting auth methods.
+- `fastloom.vault.lifehooks.VaultHandler` — thread-safe `BoundSingleton` supporting tokenless Vault Proxy/Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE` (auto-reloaded on mtime change or `403`), `VAULT_TOKEN`, and AppRole auth (auto-reauthenticated on `403`); KV v2 `read_secret(path, *, mount_point=None, version=None, cached=False)`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `is_lease_valid()`, `revoke_lease()`); static rotated DB creds (`get_static_database_credentials()`); and dynamic RabbitMQ creds (`get_rabbitmq_credentials()`). Fails fast when `VAULT_ADDR` is set and `hvac` is missing or auth fails; stays disabled silently when `VAULT_ADDR` is unset.
 - `fastloom.vault.utils.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`, case-preserving) references in `tenants.yaml`, cached per path.
-- `fastloom.vault.db.VaultDatabaseLease` — loop-free credential manager taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `revoke()` / `revoke_sync()`.
+- `fastloom.vault.db.VaultDatabaseLease` — loop-free credential manager taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`, `rabbitmq/creds/<role>`) and static (`database/static-creds/<role>`) Vault roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `revoke()` / `revoke_sync()`.
 - `fastloom.vault.redis.VaultRedisCredentialProvider`, `build_vault_redis_pool`, `strip_redis_url_credentials` — loop-free async Redis `CredentialProvider` + connection subclasses + release-event in-place `AUTH` re-authentication for zero-downtime Redis rotation across `RedisHandler` and `setup_http_cache`.
 - `fastloom.db.sql.manager.SQLAlchemyManager.attach_vault_lease` — reusable `do_connect` + shutdown lease revocation helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
+- `fastloom.db.manager.MongoManager` — `BoundSingleton` managing `AsyncMongoClient` + Beanie model bindings with loop-free `CommandListener`-driven zero-downtime client-swap rotation, delayed old-client drain (`MONGO_CLIENT_DRAIN_SECONDS`), and shutdown lease revocation.
+- `fastloom.signals.rabbit.depends.RabbitSubscriber` — supports `RABBIT_VAULT` (Vault `rabbitmq` secrets engine) via a `RobustConnection` subclass that refreshes credentials on every connect/reconnect and revokes the lease after broker shutdown.
 - `fastloom.vault.schemas.VaultRef`, `VaultRoleConfig`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, role configs, leases, and credentials at the boundary.
 
 ## Setup (Vault Proxy sidecar — recommended)
@@ -112,7 +114,41 @@ default:
 - **Idle connections:** `redis-py`'s `ConnectionPool.ensure_connection()` detects sockets closed by `ACL DELUSER` (TCP FIN) and reconnects with fresh Vault credentials before issuing commands; `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s) runs periodic `PING` checks on idle sockets.
 - **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and `RedisHandler.app_lifespan` closes pools and revokes active dynamic leases on shutdown (re-initializing cleanly on subsequent lifespan cycles). Note: `setup_http_cache` with `REDIS_VAULT` shares `RedisHandler`'s Vault-authenticated pool and requires `fastloom[redis]`.
 
-Minimum Vault ACL policy for a service using KV v2 + dynamic database/Redis creds (with `token_no_default_policy = true`):
+## Dynamic & static rotatable MongoDB credentials (`MongoManager`)
+
+Set `MONGO_VAULT` to a Vault role name or `{role, static, mount}` mapping with a credential-free `MONGO_URI` (include `?authSource=admin` when Vault creates users in `admin`):
+
+```yaml
+default:
+  VAULT_ADDR: http://vault-proxy:8200
+  MONGO_URI: mongodb://mongo:27017/?authSource=admin
+  MONGO_DATABASE: my_service
+  MONGO_VAULT: mongo-my-service-prod
+```
+
+Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, `MongoManager` performs loop-free zero-downtime client-swap rotation:
+
+- **Proactive swap:** A PyMongo `CommandListener` checks `VaultDatabaseLease` on commands; once past `VAULT_DB_ROTATE_RATIO`, it builds a fresh `AsyncMongoClient`, verifies `admin.command("ping")`, atomically re-binds all registered Beanie `Document` / `View` / `UnionDoc` models to the new database, and closes the old client after `MONGO_CLIENT_DRAIN_SECONDS` (default `30.0`s) so in-flight cursors finish cleanly.
+- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) trigger `sys/leases/lookup` verification and automatic client swap.
+- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes active and draining clients before revoking Vault leases.
+
+## Dynamic RabbitMQ credentials (`RabbitSubscriber`)
+
+Set `RABBIT_VAULT` to a Vault `rabbitmq` secrets engine role name (or `{role, mount}`; RabbitMQ only supports dynamic roles) alongside a credential-free `RABBIT_URI`:
+
+```yaml
+default:
+  VAULT_ADDR: http://vault-proxy:8200
+  RABBIT_URI: amqp://rabbitmq:5672/
+  RABBIT_VAULT: rabbitmq-my-service-prod
+```
+
+`RabbitSubscriber` uses a `VaultDatabaseLease(..., engine="rabbitmq")` and attaches a `RobustConnection` subclass to both the FastStream broker and the DLX topology connection:
+
+- **Connect & reconnect:** Fresh credentials are applied to the AMQP URL on every connect/reconnect, with one immediate `sys/leases/lookup` retry on `AuthenticationError` / `ProbableAuthenticationError`.
+- **Shutdown:** The router lifespan closes the broker first (allowing in-flight messages to drain), then closes the topology connection and revokes the active Vault lease.
+
+Minimum Vault ACL policy for a service using KV v2 + dynamic database/Redis/MongoDB/RabbitMQ creds (with `token_no_default_policy = true`):
 
 ```hcl
 path "secret/data/my-service/prod" {
@@ -127,6 +163,14 @@ path "database/creds/redis-my-service-prod" {
   capabilities = ["read"]
 }
 
+path "database/creds/mongo-my-service-prod" {
+  capabilities = ["read"]
+}
+
+path "rabbitmq/creds/rabbitmq-my-service-prod" {
+  capabilities = ["read"]
+}
+
 path "sys/leases/lookup" {
   capabilities = ["update"]
 }
@@ -137,6 +181,8 @@ path "sys/leases/revoke" {
     "lease_id" = [
       "database/creds/postgres-my-service-prod/*",
       "database/creds/redis-my-service-prod/*",
+      "database/creds/mongo-my-service-prod/*",
+      "rabbitmq/creds/rabbitmq-my-service-prod/*",
     ]
   }
 }
@@ -158,6 +204,7 @@ from fastloom.vault.lifehooks import VaultHandler
 secret = VaultHandler.read_secret("my-service/prod")
 creds = VaultHandler.get_database_credentials("postgres-my-service-prod")
 static_creds = VaultHandler.get_static_database_credentials("postgres-static-role")
+rabbit_creds = VaultHandler.get_rabbitmq_credentials("rabbitmq-my-service-prod")
 lease = VaultHandler.renew_lease(creds.lease_id)
 VaultHandler.revoke_lease(creds.lease_id)
 ```

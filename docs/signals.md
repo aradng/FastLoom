@@ -9,7 +9,7 @@ A separate, thinner singleton (`KafkaSubscriber`) wraps FastStream's confluent-k
 - `fastloom.signals.rabbit.depends.RabbitSubscriber` — singleton; classmethods `subscriber`, `publisher`, `multi_subscriber`, `multi_publisher`.
 - `fastloom.signals.rabbit.depends.RabbitSubscriptable` — settings composite (`MonitoringSettings + RabbitmqSettings`).
 - `fastloom.signals.rabbit.depends.get_rabbit_router` — bare router factory used internally.
-- `fastloom.signals.rabbit.settings.RabbitmqSettings` — `RABBIT_URI` (AMQP DSN).
+- `fastloom.signals.rabbit.settings.RabbitmqSettings` — `RABBIT_URI` (AMQP DSN), `RABBIT_VAULT` (`VaultRoleConfig | None`, default `None` — see [vault.md](vault.md)).
 - `fastloom.signals.rabbit.healthcheck.get_healthcheck`, `check_rabbit_connection`.
 - `fastloom.signals.rabbit.middlewares.RabbitPayloadTelemetryMiddleware` — OTel span enrichment.
 - `fastloom.signals.lifehooks.init_signals`, `init_streams`.

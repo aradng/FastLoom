@@ -1,13 +1,16 @@
+from __future__ import annotations
+
 import pkgutil
 from collections.abc import Sequence
 from decimal import Decimal
 from importlib import import_module
 from itertools import chain
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from beanie import Document, UnionDoc, View
+    from pymongo.monitoring import _EventListener
 else:
     try:
         from beanie import Document, UnionDoc, View
@@ -23,7 +26,13 @@ else:
         )
 
 
-async def get_mongo_client(mongo_uri: str):
+async def get_mongo_client(
+    mongo_uri: str,
+    *,
+    username: str | None = None,
+    password: str | None = None,
+    event_listeners: Sequence[_EventListener] | None = None,
+):
     from bson.codec_options import TypeDecoder, TypeRegistry
     from bson.decimal128 import Decimal128
     from pymongo import AsyncMongoClient
@@ -34,12 +43,23 @@ async def get_mongo_client(mongo_uri: str):
         def transform_bson(self, value: Decimal128) -> Decimal:
             return value.to_decimal()
 
+    kwargs: dict[
+        str, Any
+    ] = {}  # NOTE: PyMongo AsyncMongoClient dynamic kwargs
+    if username is not None:
+        kwargs["username"] = username
+    if password is not None:
+        kwargs["password"] = password
+    if event_listeners is not None:
+        kwargs["event_listeners"] = list(event_listeners)
+
     return AsyncMongoClient(
         mongo_uri,
         tz_aware=True,
         connectTimeoutMS=1000,
         serverSelectionTimeoutMS=5000,
         type_registry=TypeRegistry([DecimalDecoder()]),
+        **kwargs,
     )
 
 

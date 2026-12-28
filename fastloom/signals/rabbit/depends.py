@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from opentelemetry import trace
@@ -14,6 +16,7 @@ from fastloom.signals.rabbit.middlewares import (
 )
 from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.utils import exponential_backoff
+from fastloom.vault.db import VaultDatabaseLease
 
 if TYPE_CHECKING:
     from aio_pika.abc import (
@@ -37,11 +40,44 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def get_rabbit_router(settings: RabbitmqSettings) -> RabbitRouter:
+def _make_vault_connection_class(
+    get_lease: Callable[[], VaultDatabaseLease],
+) -> type[AbstractRobustConnection]:
+    from aio_pika.exceptions import (
+        AuthenticationError,
+        ProbableAuthenticationError,
+    )
+    from aio_pika.robust_connection import RobustConnection
+
+    class _VaultRobustConnection(RobustConnection):
+        # NOTE: aio-pika calls this mangled hook on every connect/reconnect
+        async def _RobustConnection__connect_transport(self) -> None:
+            lease = await asyncio.to_thread(get_lease)
+            creds = await lease.get_credentials_async()
+            self.url = self.url.with_user(creds[0]).with_password(creds[1])
+            try:
+                await super()._RobustConnection__connect_transport()  # ty: ignore[missing-attribute]
+            except (AuthenticationError, ProbableAuthenticationError):
+                refreshed = await lease.refresh_if_invalid_async(*creds)
+                if refreshed is None:
+                    raise
+                self.url = self.url.with_user(refreshed[0]).with_password(
+                    refreshed[1]
+                )
+                await super()._RobustConnection__connect_transport()  # ty: ignore[missing-attribute]
+
+    return _VaultRobustConnection
+
+
+def get_rabbit_router(
+    settings: RabbitmqSettings,
+    *,
+    vault_connection_class: type[AbstractRobustConnection] | None = None,
+) -> RabbitRouter:
     # deferred: see docs/signals.md#ordering
     from faststream.rabbit.fastapi import RabbitRouter
 
-    return RabbitRouter(
+    router = RabbitRouter(
         settings.RABBIT_URI,
         schema_url=RABBIT_SCHEMA_URL,
         middlewares=(
@@ -50,6 +86,13 @@ def get_rabbit_router(settings: RabbitmqSettings) -> RabbitRouter:
             ),
         ),
     )
+    if vault_connection_class is not None:
+        # NOTE: FastStream 0.7.x passes _connection_kwargs straight to
+        # aio_pika.connect_robust without exposing connection_class in __init__
+        router.broker._connection_kwargs["connection_class"] = (
+            vault_connection_class
+        )
+    return router
 
 
 class RabbitSubscriptable(MonitoringSettings, RabbitmqSettings): ...
@@ -65,6 +108,8 @@ class RabbitSubscriber(BoundSingleton):
     _base_delay: int
     _max_delay: int
     _queue_prefix: str
+    _vault_lease: VaultDatabaseLease | None
+    _vault_connection_class: type[AbstractRobustConnection] | None
 
     _topology_connection: ClassVar[AbstractRobustConnection | None] = None
     _topology_channel: ClassVar[AbstractRobustChannel | None] = None
@@ -97,11 +142,19 @@ class RabbitSubscriber(BoundSingleton):
         from faststream import ExceptionMiddleware
         from faststream.rabbit import ExchangeType, RabbitExchange
 
-        super().__init__()
         self._settings = settings
+        self._vault_lease = None
+        self._vault_connection_class = None
         if exceptions is None:
             exceptions = [Exception]
-        self.router = get_rabbit_router(self._settings)
+        if settings.RABBIT_VAULT is not None:
+            self._vault_connection_class = _make_vault_connection_class(
+                self._get_vault_lease
+            )
+        self.router = get_rabbit_router(
+            self._settings,
+            vault_connection_class=self._vault_connection_class,
+        )
         self.exchange = RabbitExchange(
             name="amq.topic", type=ExchangeType.TOPIC, durable=True
         )
@@ -114,6 +167,45 @@ class RabbitSubscriber(BoundSingleton):
         self._queue_prefix = (
             f"{self._settings.ENVIRONMENT}_{self._settings.PROJECT_NAME}"
         )
+        self._wrap_router_lifespan()
+        super().__init__()
+
+    def _get_vault_lease(self) -> VaultDatabaseLease:
+        if self._vault_lease is None:
+            assert self._settings.RABBIT_VAULT is not None
+            self._vault_lease = VaultDatabaseLease(
+                self._settings.RABBIT_VAULT, engine="rabbitmq"
+            )
+        return self._vault_lease
+
+    def _wrap_router_lifespan(self) -> None:
+        inner = self.router.lifespan_context
+
+        @asynccontextmanager
+        async def _lifespan(app: Any) -> AsyncGenerator[Any, None]:
+            try:
+                async with inner(app) as state:
+                    yield state
+            finally:
+                await self.close_resources()
+
+        self.router.lifespan_context = _lifespan
+
+    async def close_resources(self) -> None:
+        cls = type(self)
+        async with cls._topology_lock:
+            channel = cls._topology_channel
+            cls._topology_channel = None
+            if channel is not None and not channel.is_closed:
+                with suppress(Exception):
+                    await channel.close()
+            connection = cls._topology_connection
+            cls._topology_connection = None
+            if connection is not None and not connection.is_closed:
+                with suppress(Exception):
+                    await connection.close()
+        if self._vault_lease is not None:
+            await self._vault_lease.revoke()
 
     @classmethod
     def _get_queue_name(cls, name: str) -> str:
@@ -146,7 +238,12 @@ class RabbitSubscriber(BoundSingleton):
                 or cls._topology_connection.is_closed
             ):
                 cls._topology_connection = await aio_pika.connect_robust(
-                    cls._settings.RABBIT_URI
+                    cls._settings.RABBIT_URI,
+                    connection_class=(
+                        cls._vault_connection_class
+                        if cls._vault_connection_class is not None
+                        else aio_pika.RobustConnection
+                    ),
                 )
                 cls._topology_channel = None
                 logging.warning("new topology connection established")

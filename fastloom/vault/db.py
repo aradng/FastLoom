@@ -4,6 +4,7 @@ import asyncio
 import logging
 import threading
 import time
+from typing import Literal
 
 from fastloom.vault.lifehooks import VaultHandler
 from fastloom.vault.schemas import (
@@ -20,6 +21,7 @@ class VaultDatabaseLease:
         self,
         config: VaultRoleConfig | str,
         *,
+        engine: Literal["database", "rabbitmq"] = "database",
         pool_recycle: int | None = None,
     ) -> None:
         resolved = (
@@ -27,6 +29,10 @@ class VaultDatabaseLease:
             if isinstance(config, str)
             else config
         )
+        if engine == "rabbitmq" and resolved.static:
+            raise ValueError(
+                "RabbitMQ Vault roles only support dynamic credentials"
+            )
         if not VaultHandler.enabled:
             raise RuntimeError(
                 f"Vault role {resolved.role!r} is configured but Vault is "
@@ -35,6 +41,7 @@ class VaultDatabaseLease:
         self.role = resolved.role
         self.static = resolved.static
         self.mount_point = resolved.mount
+        self.engine = engine
         self._pool_recycle = pool_recycle
         self._lock = threading.Lock()
         self._expires_at = 0.0
@@ -42,18 +49,25 @@ class VaultDatabaseLease:
         self._auth_retry_after = 0.0
         self._prior_leases: list[tuple[str, float]] = []
         self._creds: DatabaseCredentials | StaticDatabaseCredentials
+        self._fetch_and_record()
+
+    def _fetch_and_record(self, *, keep_prior: bool = True) -> None:
         if self.static:
             self._record_static(
                 VaultHandler.get_static_database_credentials(
                     self.role, mount_point=self.mount_point
                 )
             )
-        else:
-            self._record_dynamic(
-                VaultHandler.get_database_credentials(
-                    self.role, mount_point=self.mount_point
-                )
-            )
+            return
+        getter = (
+            VaultHandler.get_rabbitmq_credentials
+            if self.engine == "rabbitmq"
+            else VaultHandler.get_database_credentials
+        )
+        self._record_dynamic(
+            getter(self.role, mount_point=self.mount_point),
+            keep_prior=keep_prior,
+        )
 
     def _record_dynamic(
         self, creds: DatabaseCredentials, *, keep_prior: bool = True
@@ -108,18 +122,7 @@ class VaultDatabaseLease:
             if now < self._rotate_at:
                 return self._creds.username, self._creds.password
             try:
-                if self.static:
-                    self._record_static(
-                        VaultHandler.get_static_database_credentials(
-                            self.role, mount_point=self.mount_point
-                        )
-                    )
-                else:
-                    self._record_dynamic(
-                        VaultHandler.get_database_credentials(
-                            self.role, mount_point=self.mount_point
-                        )
-                    )
+                self._fetch_and_record()
             except Exception:
                 failed_at = time.monotonic()
                 if failed_at < self._expires_at:
@@ -160,23 +163,11 @@ class VaultDatabaseLease:
                 now + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF
             )
             try:
-                if self.static:
-                    self._record_static(
-                        VaultHandler.get_static_database_credentials(
-                            self.role, mount_point=self.mount_point
-                        )
-                    )
-                else:
-                    if isinstance(
-                        self._creds, DatabaseCredentials
-                    ) and VaultHandler.is_lease_valid(self._creds.lease_id):
-                        return None
-                    self._record_dynamic(
-                        VaultHandler.get_database_credentials(
-                            self.role, mount_point=self.mount_point
-                        ),
-                        keep_prior=False,
-                    )
+                if isinstance(
+                    self._creds, DatabaseCredentials
+                ) and VaultHandler.is_lease_valid(self._creds.lease_id):
+                    return None
+                self._fetch_and_record(keep_prior=False)
             except Exception:
                 logger.warning(
                     "Vault credential verification/refresh failed for role %s",

@@ -1,22 +1,42 @@
+from __future__ import annotations
+
+import asyncio
 from collections.abc import Callable, Coroutine
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from fastloom.db.manager import MongoManager
+from fastloom.extras import PYMONGO_INSTALLED
+
+if TYPE_CHECKING or PYMONGO_INSTALLED:
+    import pymongo
 
 
 class MongoConnectionError(Exception): ...
 
 
-async def check_mongo_connection(mongo_uri: str) -> None:
-    from pymongo import AsyncMongoClient
-
+async def check_mongo_connection(mongo_uri: str | None = None) -> None:
     try:
-        async with AsyncMongoClient(mongo_uri, timeoutms=2000) as client:
+        if MongoManager.is_initialized() and (
+            mongo_uri is None or mongo_uri == MongoManager.settings.MONGO_URI
+        ):
+            await asyncio.wait_for(
+                MongoManager.client.admin.command("ping"), timeout=2.0
+            )
+            return
+        if mongo_uri is None:
+            raise RuntimeError(
+                "MongoManager is not initialized and no mongo_uri was provided"
+            )
+        async with pymongo.AsyncMongoClient(
+            mongo_uri, timeoutms=2000
+        ) as client:
             await client.admin.command("ping")
     except Exception as er:
         raise MongoConnectionError(f"MongoDB connection error: {er}") from er
 
 
 def get_healthcheck(
-    mongo_uri: str,
+    mongo_uri: str | None = None,
 ) -> Callable[[], Coroutine[Any, Any, None]]:
     return partial(check_mongo_connection, mongo_uri=mongo_uri)

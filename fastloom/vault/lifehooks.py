@@ -212,6 +212,26 @@ class VaultHandler(BoundSingleton):
         return StaticDatabaseCredentials.model_validate(response)
 
     @classmethod
+    def get_rabbitmq_credentials(
+        cls,
+        role: str,
+        *,
+        mount_point: str | None = None,
+    ) -> DatabaseCredentials:
+        return DatabaseCredentials.model_validate(
+            cls._call(
+                lambda client: client.secrets.rabbitmq.generate_credentials(
+                    name=role,
+                    mount_point=(
+                        mount_point
+                        if mount_point is not None
+                        else cls.settings.VAULT_RABBIT_MOUNT
+                    ),
+                )
+            )
+        )
+
+    @classmethod
     def renew_lease(
         cls, lease_id: str, *, increment: int | None = None
     ) -> VaultLease:

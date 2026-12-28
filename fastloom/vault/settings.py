@@ -40,6 +40,7 @@ class VaultSettings(BaseModel):
     VAULT_KV_MOUNT: str = Field(default="secret", min_length=1)
     VAULT_SECRET_PATH: OptionalEnv[str] = EnvDefault(None)
     VAULT_DB_MOUNT: str = Field(default="database", min_length=1)
+    VAULT_RABBIT_MOUNT: str = Field(default="rabbitmq", min_length=1)
     VAULT_DB_ROTATE_RATIO: float = Field(default=0.5, gt=0, lt=1)
     VAULT_DB_FAILURE_BACKOFF: float = Field(default=30.0, gt=0)
     VAULT_DB_STATIC_REFRESH_MARGIN: float = Field(default=5.0, ge=0)

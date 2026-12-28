@@ -5,9 +5,11 @@ import pytest
 
 _AFFECTED_PREFIXES = (
     "aio_pika",
+    "beanie",
     "confluent_kafka",
     "faststream",
     "hvac",
+    "pymongo",
     "UnleashClient",
     "redis",
     "redis_fastapi",
@@ -19,7 +21,8 @@ _AFFECTED_PREFIXES = (
     "fastloom.cache.healthcheck",
     "fastloom.cache.http",
     "fastloom.flags",
-    "fastloom.db.sql",
+    "fastloom.db",
+    "fastloom.file",
     "fastloom.tenant.depends",
     "fastloom.tenant.settings",
     "fastloom.tenant.utils",
@@ -46,9 +49,16 @@ _MODULES = (
     "fastloom.flags.settings",
     "fastloom.flags.lifehooks",
     "fastloom.flags.schemas",
+    "fastloom.db.lifehooks",
+    "fastloom.db.manager",
+    "fastloom.db.healthcheck",
+    "fastloom.db.schemas",
+    "fastloom.db.transactions",
     "fastloom.db.sql.manager",
     "fastloom.db.signals",
+    "fastloom.file.models",
     "fastloom.file.signals",
+    "fastloom.file.utils",
     "fastloom.tenant.depends",
     "fastloom.tenant.settings",
     "fastloom.tenant.utils",
@@ -64,6 +74,7 @@ _MISSING = {
     "no-unleash": ("UnleashClient",),
     "no-redis": ("redis",),
     "no-redis-fastapi": ("redis_fastapi",),
+    "no-mongo": ("beanie", "pymongo"),
 }
 
 
@@ -89,11 +100,18 @@ def missing(request):
     finally:
         _drop_affected_modules()
         sys.modules.update(saved)
+        for name, mod in saved.items():
+            parent_name, _, attr = name.rpartition(".")
+            if (
+                parent_name
+                and (parent := sys.modules.get(parent_name)) is not None
+            ):
+                setattr(parent, attr, mod)
 
 
 @pytest.mark.parametrize(
     "missing", _MISSING.values(), ids=_MISSING.keys(), indirect=True
 )
-@pytest.mark.parametrize("module_name", _MODULES)
-def test_importable_when_optional_dep_missing(missing, module_name):
-    importlib.import_module(module_name)
+def test_importable_when_optional_dep_missing(missing):
+    for module_name in _MODULES:
+        importlib.import_module(module_name)

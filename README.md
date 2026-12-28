@@ -136,7 +136,7 @@ See [docs/quickstart.md](docs/quickstart.md) for a fuller walkthrough.
 - MCP
     - Optional FastMCP mount with bearer auth forwarding
 - Secrets & Dynamic DB Credentials (HashiCorp Vault)
-    - Vault Proxy / Agent TCP sidecar integration, `vault://<path>#<key>` references in `tenants.yaml`, and zero-downtime SQL (`SQLAlchemyManager` / `PGManager`) & Redis (`RedisHandler`) credential rotation
+    - Vault Proxy / Agent TCP sidecar integration, `vault://<path>#<key>` references in `tenants.yaml`, and zero-downtime SQL (`SQLAlchemyManager` / `PGManager`), Redis (`RedisHandler`), MongoDB (`MongoManager`), and RabbitMQ (`RabbitSubscriber`) credential rotation
 - Pydantic-native schemas and validators
     - Schema In/Out validation for request/response contracts
     - Common types and validators (`fastloom.types`)
