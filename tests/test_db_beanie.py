@@ -22,7 +22,7 @@ from fastloom.db.healthcheck import (
     MongoConnectionError,
     check_mongo_connection,
 )
-from fastloom.db.lifehooks import destroy_db, get_models, init_db
+from fastloom.db.lifehooks import close_db, destroy_db, get_models, init_db
 from fastloom.db.schemas import (
     BaseTenantSettingsDocument,
     CreatedUpdatedAtSchema,
@@ -190,11 +190,14 @@ async def test_init_db_forwards_database_models_and_recreate_views(
     init_mock = AsyncMock()
     monkeypatch.setattr(beanie, "init_beanie", init_mock)
 
-    await init_db(
-        database_name="test_db",
-        models=[_PlainDoc, _SampleView],
-        mongo_uri="mongodb://localhost:27017",
-    )
+    try:
+        await init_db(
+            database_name="test_db",
+            models=[_PlainDoc, _SampleView],
+            mongo_uri="mongodb://localhost:27017",
+        )
+    finally:
+        await close_db()
 
     init_mock.assert_awaited_once()
     assert init_mock.await_args is not None
