@@ -4,7 +4,7 @@ Fastloom provides an async SQLAlchemy 2.0 foundation under `fastloom.db.sql` via
 
 **Symbols at a glance**
 
-- `fastloom.db.sql.PostgresSettings` — `POSTGRES_DSN`, `POSTGRES_POOL_SIZE` (5), `POSTGRES_MAX_OVERFLOW` (10), `POSTGRES_POOL_TIMEOUT` (30), `POSTGRES_POOL_RECYCLE` (1800), `POSTGRES_POOL_PRE_PING` (True), `POSTGRES_VAULT_ROLE` (None), `POSTGRES_VAULT_STATIC` (False).
+- `fastloom.db.sql.PostgresSettings` — `POSTGRES_DSN`, `POSTGRES_POOL_SIZE` (5), `POSTGRES_MAX_OVERFLOW` (10), `POSTGRES_POOL_TIMEOUT` (30), `POSTGRES_POOL_RECYCLE` (1800), `POSTGRES_POOL_PRE_PING` (True), `POSTGRES_VAULT_ROLE` (None), `POSTGRES_VAULT_STATIC` (False) — see [vault.md](vault.md) for rotatable Vault DB credentials.
 - `fastloom.db.sql.SQLAlchemyManager` — generic `BoundSingleton` base for any async SQLAlchemy engine with `lifespan(settings)`, `app_lifespan(settings)`, `session()` FastAPI dependency, `get_session()` context manager, `close()`, and Logfire SQLAlchemy commenter instrumentation.
 - `fastloom.db.sql.PGManager` / `pg_lifespan` — concrete `SQLAlchemyManager[PostgresSettings]`, wired into the launcher's composed lifespans automatically when `Settings` inherits `PostgresSettings`.
 - `fastloom.db.sql.PGSession` — `Annotated[AsyncSession, Depends(PGManager.session, scope="function")]` alias that commits and releases the DB connection before the HTTP response is sent.

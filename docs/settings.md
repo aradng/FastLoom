@@ -7,7 +7,7 @@ Fastloom centralizes settings access via `Configs`, a class-level singleton alia
 - `fastloom.tenant.settings.Configs` / `ConfigAlias` — the singleton (generic over `Settings`, `TenantSettings`).
 - `fastloom.settings.base.ProjectSettings`, `FastAPISettings`, `MonitoringSettings`.
 - `fastloom.settings.general.BaseGeneralSettings` — bundle of `IAMSettings + LoggingSettings + MonitoringSettings + FastAPISettings`.
-- `fastloom.settings.utils.pydantic_env_or_default`, `get_env_or_err` — env-var helpers.
+- `fastloom.settings.utils.pydantic_env_or_default`, `get_env_or_err`, `EnvBackend`, `OptionalEnv`, `EnvDefault` — env-var helpers.
 - `fastloom.tenant.utils.load_settings`, `DEFAULT_CONFIG_KEY`, `TENANT_FILE_NAME` — YAML loader internals.
 
 ## Composing `Settings`
@@ -170,7 +170,7 @@ class S(BaseModel):
     MY_REQUIRED: str = Field(default_factory=get_env_or_err("MY_REQUIRED"))
 ```
 
-`ObservabilitySettings.OtelConfig` uses the same idiom via `EnvBackend[T]` / `EnvDefault`.
+`ObservabilitySettings.OtelConfig` and `VaultSettings` use the same idiom via `EnvBackend[T]` / `OptionalEnv[T]` / `EnvDefault`.
 
 ## System settings endpoints
 

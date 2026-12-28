@@ -79,13 +79,13 @@ default:
   POSTGRES_VAULT_ROLE: postgres-my-service-prod
 ```
 
-`PGManager` fetches credentials from Vault at startup and injects them on every new pool connection via SQLAlchemy's `do_connect` hook—with no background polling loop:
+`PGManager` fetches credentials from Vault at startup and injects them on every new pool connection via SQLAlchemy's `do_connect` hook—with no background polling loop (cached hits stay in-memory; refreshes are offloaded via `asyncio.to_thread` so Vault I/O never blocks the event loop):
 
-- **Dynamic roles (`POSTGRES_VAULT_STATIC: false`, default):** `VaultDatabaseLease` rotates lazily on `do_connect` once the lease enters its overlap window (leaving `> POSTGRES_POOL_RECYCLE` before Vault revokes the previous role, e.g. `default_ttl = 2h` with default `POSTGRES_POOL_RECYCLE = 30m`). Pooled connections drain onto the new role naturally before the old one expires, and on transient Vault errors during the overlap window it keeps reusing the still-valid lease. Do **not** enable `vault proxy` response caching (`cache {}`) on `database/creds/*`, as proxy caching holds the old lease until `max_ttl` without an overlap window.
-- **Static roles (`POSTGRES_VAULT_STATIC: true`):** `do_connect` reads the current rotated password directly; existing PostgreSQL sessions stay alive across `ALTER USER` rotations.
-- On shutdown, `PGManager.close()` disposes the engine first and then revokes the active dynamic lease.
+- **Dynamic roles (`POSTGRES_VAULT_STATIC: false`, default):** `VaultDatabaseLease` rotates lazily on `do_connect` once the lease enters its overlap window (leaving `> POSTGRES_POOL_RECYCLE` before Vault revokes the previous role, e.g. `default_ttl = 2h` with default `POSTGRES_POOL_RECYCLE = 30m`). Pooled connections drain onto the new role naturally before the old one expires; on transient Vault errors during the overlap window it backs off by `VAULT_DB_FAILURE_BACKOFF` (`30.0`s) and keeps reusing the still-valid lease. Do **not** enable `vault proxy` response caching (`cache {}`) on `database/creds/*`, as proxy caching holds the old lease until `max_ttl` without an overlap window.
+- **Static roles (`POSTGRES_VAULT_STATIC: true`):** `VaultDatabaseLease` caches the rotated password until `ttl - VAULT_DB_STATIC_REFRESH_MARGIN` (`5.0`s) with the same unexpired backoff fallback; existing PostgreSQL sessions stay alive across `ALTER USER` rotations.
+- On shutdown, `PGManager.close()` disposes the engine first and then revokes the active (and any still-unexpired prior) dynamic leases.
 
-Minimum Vault ACL policy for a service using KV v2 + dynamic Postgres creds:
+Minimum Vault ACL policy for a service using KV v2 + dynamic Postgres creds (with `token_no_default_policy = true`):
 
 ```hcl
 path "secret/data/my-service/prod" {
@@ -105,6 +105,10 @@ path "sys/leases/revoke" {
 
 path "auth/token/lookup-self" {
   capabilities = ["read"]
+}
+
+path "auth/token/renew-self" {
+  capabilities = ["update"]
 }
 ```
 
