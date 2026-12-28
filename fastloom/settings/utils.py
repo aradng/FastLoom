@@ -23,8 +23,17 @@ def pydantic_env_or_default(v: Any, info: ValidationInfo) -> Any:
     return getenv(info.field_name, v)
 
 
+def _empty_to_none(value: Any) -> Any:
+    if value == "":
+        return None
+    return value
+
+
 type EnvBackend[T] = Annotated[T, BeforeValidator(pydantic_env_or_default)]
+type OptionalEnv[T] = EnvBackend[
+    Annotated[T | None, BeforeValidator(_empty_to_none)]
+]
 
 
-def EnvDefault[T](default: T):
-    return Field(default=default, validate_default=True)
+def EnvDefault[T](default: T, *, repr: bool = True):
+    return Field(default=default, validate_default=True, repr=repr)

@@ -25,7 +25,7 @@ else:
 
 
 from fastloom.meta import create_optional_model, optional_fieldinfo
-from fastloom.vault.lifehooks import resolve_vault_refs
+from fastloom.vault.utils import resolve_vault_refs
 
 DEFAULT_CONFIG_KEY: str = "default"
 TENANT_FILE_NAME: str = "tenants.yaml"
@@ -102,7 +102,7 @@ def load_settings[T: BaseModel](
     settings_cls: type[T],
     config_stream: Path | ReadableText | str | None = None,
     defaults_only: bool = False,
-    extra_defaults: Mapping[str, Any] | None = None,
+    defaults_overlay: Mapping[str, Any] | None = None,
     resolve_vault: bool = True,
 ) -> MutableMapping[str, T]:
     config_stream = config_stream or (Path.cwd() / TENANT_FILE_NAME)
@@ -119,13 +119,14 @@ def load_settings[T: BaseModel](
                 f"recieved: {type(config_stream)}"
             )
 
+    raw_default = _loaded_configs.pop(DEFAULT_CONFIG_KEY, None)
     _default_config: dict[str, Any] = (
-        _loaded_configs.pop(DEFAULT_CONFIG_KEY, None) or {}
+        {} if raw_default is None else raw_default
     )
     if resolve_vault:
         _default_config = resolve_vault_refs(_default_config)
-    if extra_defaults is not None:
-        _default_config = {**_default_config, **extra_defaults}
+    if defaults_overlay is not None:
+        _default_config = {**_default_config, **defaults_overlay}
     if defaults_only:
         return {
             DEFAULT_CONFIG_KEY: settings_cls.model_validate(

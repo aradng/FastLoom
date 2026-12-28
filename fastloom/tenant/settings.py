@@ -12,7 +12,7 @@ from typing import (
     overload,
 )
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, create_model
 from typing_extensions import TypeVar
 
 from fastloom.auth.depends import (
@@ -40,7 +40,6 @@ else:
 
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
-from fastloom.extras import HVAC_INSTALLED
 from fastloom.meta import BoundAttr, BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.tenant.depends import (
@@ -130,7 +129,6 @@ class Configs(BoundSingleton, Generic[T, V]):
     ) -> None:
         if type(self)._self is not None:
             return
-        super().__init__()
         self.documents_enabled = False
         self.cache_enabled = False
         self.tenant_cls = tenant_cls
@@ -145,6 +143,7 @@ class Configs(BoundSingleton, Generic[T, V]):
         self.optional_auth = self._optional_auth()
         self._setup_mongo()
         self._setup_redis()
+        super().__init__()
 
     def _setup_mongo(self):
         if not issubclass(self.service_cls, MongoSettings):
@@ -172,14 +171,21 @@ class Configs(BoundSingleton, Generic[T, V]):
     def _setup_vault(self) -> dict[str, Any]:
         if not issubclass(self.service_cls, VaultSettings):
             return {}
+        vault_model = create_model(  # ty: ignore[no-matching-overload]
+            f"{self.service_cls.__name__}VaultSettings",
+            __base__=VaultSettings,
+            **{
+                name: (
+                    self.service_cls.model_fields[name].annotation,
+                    self.service_cls.model_fields[name]._copy(),
+                )
+                for name in VaultSettings.model_fields
+                if name in self.service_cls.model_fields
+            },
+        )
         vault_settings = load_settings(
-            VaultSettings, defaults_only=True, resolve_vault=False
+            vault_model, defaults_only=True, resolve_vault=False
         )[DEFAULT_CONFIG_KEY]
-        if vault_settings.VAULT_ADDR is not None and not HVAC_INSTALLED:
-            raise RuntimeError(
-                "VAULT_ADDR is set but hvac is not installed; "
-                "install fastloom[vault]"
-            )
         VaultHandler(vault_settings)
         if (
             VaultHandler.enabled
@@ -191,7 +197,7 @@ class Configs(BoundSingleton, Generic[T, V]):
         return {}
 
     def _load_settings_yaml(
-        self, extra_defaults: Mapping[str, Any] | None = None
+        self, defaults_overlay: Mapping[str, Any] | None = None
     ):
         self.settings = load_settings(
             cast(
@@ -201,14 +207,14 @@ class Configs(BoundSingleton, Generic[T, V]):
                     (self.service_cls, self.tenant_cls),
                 ),
             ),
-            extra_defaults=extra_defaults,
+            defaults_overlay=defaults_overlay,
         )
         # ^backward compatibility
         self.general = self.service_cls.model_validate(
             load_settings(
                 self.service_cls,
                 defaults_only=True,
-                extra_defaults=extra_defaults,
+                defaults_overlay=defaults_overlay,
             )[DEFAULT_CONFIG_KEY],
             from_attributes=True,
             extra="ignore",
@@ -216,12 +222,12 @@ class Configs(BoundSingleton, Generic[T, V]):
 
     def _load_tenant_yaml(
         self,
-        extra_defaults: Mapping[str, Any] | None = None,
+        defaults_overlay: Mapping[str, Any] | None = None,
     ):
         self.tenant_schema.config_default = load_settings(
             settings_cls=self.tenant_schema.config,
             defaults_only=True,
-            extra_defaults=extra_defaults,
+            defaults_overlay=defaults_overlay,
         )[DEFAULT_CONFIG_KEY].model_dump()
 
     def _from_(self) -> TenantDependancySelector[T]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from abc import abstractmethod
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
         create_async_engine,
     )
     from sqlalchemy.pool import ConnectionPoolEntry
+    from sqlalchemy.util import await_only
 
 
 class SQLAlchemyManager[T: BaseModel](BoundSingleton):
@@ -115,20 +117,15 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
     def get_engine(self) -> AsyncEngine:
         if hasattr(self, "engine"):
             return self.engine
-        lease: VaultDatabaseLease | None = None
-        if self.settings.POSTGRES_VAULT_ROLE is not None:
-            if not VaultHandler.enabled:
-                raise RuntimeError(
-                    "POSTGRES_VAULT_ROLE is set but Vault is not enabled "
-                    "(set VAULT_ADDR)"
-                )
-            lease = VaultDatabaseLease(
-                self.settings.POSTGRES_VAULT_ROLE,
-                static=self.settings.POSTGRES_VAULT_STATIC,
-                pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
+        if (
+            self.settings.POSTGRES_VAULT_ROLE is not None
+            and not VaultHandler.enabled
+        ):
+            raise RuntimeError(
+                "POSTGRES_VAULT_ROLE is set but Vault is not enabled "
+                "(set VAULT_ADDR)"
             )
-        self._vault_lease = lease
-        self.engine = create_async_engine(
+        engine = create_async_engine(
             self.settings.POSTGRES_DSN,
             echo=False,
             pool_size=self.settings.POSTGRES_POOL_SIZE,
@@ -137,19 +134,30 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
-        if lease is not None:
+        lease: VaultDatabaseLease | None = None
+        if self.settings.POSTGRES_VAULT_ROLE is not None:
+            lease = VaultDatabaseLease(
+                self.settings.POSTGRES_VAULT_ROLE,
+                static=self.settings.POSTGRES_VAULT_STATIC,
+                pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
+            )
 
-            @event.listens_for(self.engine.sync_engine, "do_connect")
+            @event.listens_for(engine.sync_engine, "do_connect")
             def _inject_vault_creds(
                 _dialect: Dialect,
                 _conn_rec: ConnectionPoolEntry,
                 _cargs: Sequence[Any],  # NOTE: DBAPI positional args
                 cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
             ) -> None:
-                username, password = lease.get_credentials()
-                cparams["user"] = username
-                cparams["password"] = password
+                creds = lease.get_cached_credentials()
+                if creds is None:
+                    creds = await_only(
+                        asyncio.to_thread(lease.get_credentials)
+                    )
+                cparams["user"], cparams["password"] = creds
 
+        self._vault_lease = lease
+        self.engine = engine
         return self.engine
 
     @classmethod

@@ -28,12 +28,14 @@ _MODULES = (
     "fastloom.vault.settings",
     "fastloom.vault.schemas",
     "fastloom.vault.lifehooks",
+    "fastloom.vault.utils",
     "fastloom.vault.db",
     "fastloom.db.sql.manager",
     "fastloom.db.signals",
     "fastloom.file.signals",
     "fastloom.tenant.depends",
     "fastloom.tenant.settings",
+    "fastloom.tenant.utils",
     "fastloom.launcher.schemas",
     "fastloom.launcher.main",
 )
@@ -74,5 +76,5 @@ def missing(request):
     "missing", _MISSING.values(), ids=_MISSING.keys(), indirect=True
 )
 @pytest.mark.parametrize("module_name", _MODULES)
-def test_importable_when_broker_missing(missing, module_name):
+def test_importable_when_optional_dep_missing(missing, module_name):
     importlib.import_module(module_name)

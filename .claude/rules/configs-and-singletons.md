@@ -27,7 +27,7 @@ These two concepts are paired — `Configs`, `RedisHandler`, `KafkaSubscriber`, 
 `BoundSingleton` is a metaclass-free, descriptor-backed singleton (`fastloom/meta.py`). Class-level and lazy-handle access (`Configs.general`, `TC.general`, `RedisHandler.redis`, `RabbitSubscriber.router`) forwards to `Cls._self` once an instance has been constructed.
 
 - **Construct once.** `Cls(...)` binds the instance at `Cls._self`. A second `Cls(...)` call re-enters `__init__` and silently replaces the singleton — callers that captured `cls.self` early are now stale.
-- **Always `super().__init__()` first** when subclassing, so attribute forwarding works.
+- **Call `super().__init__()` at the end of `__init__`** once validation and setup succeed, so a failed constructor never leaves `Cls._self` bound to a half-initialized instance.
 - **Idempotency guard:** if your `__init__` needs to be safe under repeated calls, check `if type(self)._self is not None: return` at the top.
 - **Shared class state uses `ClassVar`.** Plain annotated fields are auto-wrapped in `BoundAttr` by `__init_subclass__` (preserving defaults); anything meant to live on the class itself (locks, caches) must be typed `ClassVar[...]`.
 - **Tests isolate bindings with `with Cls.unbound():` / `with Cls.bound(instance):`.** Prefer context managers in pytest fixtures so teardown always restores the previous binding even if setup raises before `yield` (see `fastloom/test/fixtures/settings.py`). One-shot `Cls.bind(instance)` / `Cls.unbind()` remain available for helpers inside an already-guarded fixture.
