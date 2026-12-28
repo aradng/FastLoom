@@ -1,6 +1,6 @@
 [project]
 name = "fastloom"
-version = "0.6.10"
+version = "0.6.11"
 description = "Core package"
 authors = []
 readme = "README.md"
@@ -58,6 +58,7 @@ httpx = []
 requests = ["requests>=2.32.0,<3.0.0", "logfire[requests]>=6.3.0,<7.0.0"]
 openai = ["openai>=1,<4"]
 mcp = ["fastmcp (>=4.2.11,<5.0.0)"]
+vault = ["hvac>=2.4.0,<3.0.0"]
 policy = ["starlette>=0.40.0,<2.0.0"]
 dev = [
     "prek>=0.5,<0.6",

@@ -14,6 +14,7 @@ from fastloom.signals.kafka.depends import KafkaSubscriber
 from fastloom.signals.rabbit.depends import RabbitSubscriber
 from fastloom.tenant.settings import Configs
 from fastloom.test.fixtures.settings import override_fields, patched_settings
+from fastloom.vault.lifehooks import VaultHandler
 
 
 class _ServiceSettings(BaseGeneralSettings):
@@ -32,8 +33,21 @@ def _clean_configs():
 
 
 def test_singletons_use_no_custom_metaclass() -> None:
-    for cls in (Configs, RedisHandler, KafkaSubscriber, RabbitSubscriber):
+    for cls in (
+        Configs,
+        RedisHandler,
+        KafkaSubscriber,
+        RabbitSubscriber,
+        VaultHandler,
+    ):
         assert type(cls) is type
+
+
+def test_vault_handler_enabled_defaults_false_when_unbound() -> None:
+    with VaultHandler.unbound():
+        assert VaultHandler.enabled is False
+        with pytest.raises(AttributeError, match="not bound"):
+            _ = VaultHandler.client
 
 
 def test_redis_handler_enabled_defaults_false_when_unbound() -> None:

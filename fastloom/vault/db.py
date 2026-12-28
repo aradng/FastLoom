@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+
+from fastloom.vault.lifehooks import VaultHandler
+from fastloom.vault.schemas import (
+    DatabaseCredentials,
+    StaticDatabaseCredentials,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class VaultDatabaseLease:
+    def __init__(
+        self,
+        role: str,
+        *,
+        static: bool = False,
+        mount_point: str | None = None,
+        pool_recycle: int | None = None,
+    ) -> None:
+        self.role = role
+        self.static = static
+        self.mount_point = mount_point
+        self._pool_recycle = pool_recycle
+        self._lock = threading.Lock()
+        self._expires_at = 0.0
+        self._rotate_at = 0.0
+        self._prior_leases: list[tuple[str, float]] = []
+        self._creds: DatabaseCredentials | StaticDatabaseCredentials
+        if static:
+            self._record_static(
+                VaultHandler.get_static_database_credentials(
+                    role, mount_point=mount_point
+                )
+            )
+        else:
+            self._record_dynamic(
+                VaultHandler.get_database_credentials(
+                    role, mount_point=mount_point
+                )
+            )
+
+    def _record_dynamic(self, creds: DatabaseCredentials) -> None:
+        now = time.monotonic()
+        if hasattr(self, "_creds") and isinstance(
+            self._creds, DatabaseCredentials
+        ):
+            if self._expires_at > now:
+                self._prior_leases.append(
+                    (self._creds.lease_id, self._expires_at)
+                )
+            self._prior_leases = [
+                (lid, exp) for lid, exp in self._prior_leases if exp > now
+            ]
+        self._creds = creds
+        ttl = float(creds.lease_duration)
+        self._expires_at = now + ttl
+        if self._pool_recycle is None:
+            rotate_after = ttl * 0.5
+        else:
+            min_overlap = self._pool_recycle + min(60.0, ttl * 0.1)
+            if min_overlap > ttl * 0.75:
+                logger.warning(
+                    "Vault role %s lease_duration (%ds) is too short for "
+                    "POSTGRES_POOL_RECYCLE (%ds); pooled connections may "
+                    "outlive the dynamic role",
+                    self.role,
+                    creds.lease_duration,
+                    self._pool_recycle,
+                )
+                rotate_after = ttl * 0.25
+            else:
+                rotate_after = ttl - max(ttl * 0.5, min_overlap)
+        self._rotate_at = now + rotate_after
+
+    def _record_static(self, creds: StaticDatabaseCredentials) -> None:
+        now = time.monotonic()
+        self._creds = creds
+        ttl = float(creds.ttl)
+        self._expires_at = now + ttl
+        self._rotate_at = now + max(
+            ttl - VaultHandler.settings.VAULT_DB_STATIC_REFRESH_MARGIN, 0.0
+        )
+
+    def get_cached_credentials(self) -> tuple[str, str] | None:
+        with self._lock:
+            if time.monotonic() < self._rotate_at:
+                return self._creds.username, self._creds.password
+            return None
+
+    def get_credentials(self) -> tuple[str, str]:
+        with self._lock:
+            now = time.monotonic()
+            if now < self._rotate_at:
+                return self._creds.username, self._creds.password
+            try:
+                if self.static:
+                    self._record_static(
+                        VaultHandler.get_static_database_credentials(
+                            self.role, mount_point=self.mount_point
+                        )
+                    )
+                else:
+                    self._record_dynamic(
+                        VaultHandler.get_database_credentials(
+                            self.role, mount_point=self.mount_point
+                        )
+                    )
+            except Exception:
+                failed_at = time.monotonic()
+                if failed_at < self._expires_at:
+                    self._rotate_at = min(
+                        failed_at
+                        + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF,
+                        self._expires_at,
+                    )
+                    logger.warning(
+                        "Vault credential refresh failed for role %s; "
+                        "reusing active credentials until expiry",
+                        self.role,
+                        exc_info=True,
+                    )
+                else:
+                    raise
+            return self._creds.username, self._creds.password
+
+    async def revoke(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            lease_ids = [lid for lid, exp in self._prior_leases if exp > now]
+            if isinstance(self._creds, DatabaseCredentials):
+                lease_ids.append(self._creds.lease_id)
+            self._prior_leases.clear()
+        for lease_id in lease_ids:
+            try:
+                await asyncio.to_thread(VaultHandler.revoke_lease, lease_id)
+            except Exception:
+                logger.warning(
+                    "Vault lease revocation failed for role %s",
+                    self.role,
+                    exc_info=True,
+                )

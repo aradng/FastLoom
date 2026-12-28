@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from abc import abstractmethod
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated, Any, Self
 
@@ -13,14 +14,20 @@ from starlette.types import Lifespan
 from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
+from fastloom.vault.db import VaultDatabaseLease
+from fastloom.vault.lifehooks import VaultHandler
 
 if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
+    from sqlalchemy import event
+    from sqlalchemy.engine import Dialect
     from sqlalchemy.ext.asyncio import (
         AsyncEngine,
         AsyncSession,
         async_sessionmaker,
         create_async_engine,
     )
+    from sqlalchemy.pool import ConnectionPoolEntry
+    from sqlalchemy.util import await_only
 
 
 class SQLAlchemyManager[T: BaseModel](BoundSingleton):
@@ -29,11 +36,11 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     _session_factory: async_sessionmaker[AsyncSession]
 
     def __init__(self, settings: T) -> None:
-        super().__init__()
         self.settings = settings
         self.get_engine()
         self.get_session_factory()
         self.instrument()
+        super().__init__()
 
     @abstractmethod
     def get_engine(self) -> AsyncEngine:
@@ -58,8 +65,10 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     @classmethod
     async def close(cls) -> None:
         if cls._self is not None:
-            await cls.engine.dispose()
-            cls.unbind()
+            try:
+                await cls.engine.dispose()
+            finally:
+                cls.unbind()
 
     @classmethod
     @asynccontextmanager
@@ -103,10 +112,20 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
 
 
 class PGManager(SQLAlchemyManager[PostgresSettings]):
+    _vault_lease: VaultDatabaseLease | None = None
+
     def get_engine(self) -> AsyncEngine:
         if hasattr(self, "engine"):
             return self.engine
-        self.engine = create_async_engine(
+        if (
+            self.settings.POSTGRES_VAULT_ROLE is not None
+            and not VaultHandler.enabled
+        ):
+            raise RuntimeError(
+                "POSTGRES_VAULT_ROLE is set but Vault is not enabled "
+                "(set VAULT_ADDR)"
+            )
+        engine = create_async_engine(
             self.settings.POSTGRES_DSN,
             echo=False,
             pool_size=self.settings.POSTGRES_POOL_SIZE,
@@ -115,7 +134,42 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
+        lease: VaultDatabaseLease | None = None
+        if self.settings.POSTGRES_VAULT_ROLE is not None:
+            lease = VaultDatabaseLease(
+                self.settings.POSTGRES_VAULT_ROLE,
+                static=self.settings.POSTGRES_VAULT_STATIC,
+                pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
+            )
+
+            @event.listens_for(engine.sync_engine, "do_connect")
+            def _inject_vault_creds(
+                _dialect: Dialect,
+                _conn_rec: ConnectionPoolEntry,
+                _cargs: Sequence[Any],  # NOTE: DBAPI positional args
+                cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
+            ) -> None:
+                creds = lease.get_cached_credentials()
+                if creds is None:
+                    creds = await_only(
+                        asyncio.to_thread(lease.get_credentials)
+                    )
+                cparams["user"], cparams["password"] = creds
+
+        self._vault_lease = lease
+        self.engine = engine
         return self.engine
+
+    @classmethod
+    async def close(cls) -> None:
+        if cls._self is None:
+            return
+        lease = cls._vault_lease
+        try:
+            await super().close()
+        finally:
+            if lease is not None:
+                await lease.revoke()
 
 
 type PGSession = Annotated[

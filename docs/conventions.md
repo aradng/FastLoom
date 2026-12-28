@@ -103,9 +103,9 @@ class MyHandler(BoundSingleton):
     redis: Redis
 
     def __init__(self, settings):
-        super().__init__()        # binds `self` as the active singleton
         self.enabled = True
         self.redis = ...
+        super().__init__()        # binds `self` as the active singleton
 
 MyHandler(settings)
 MyHandler.redis.get("key")        # forwarded via BoundAttr
@@ -115,7 +115,7 @@ Do not instantiate a `BoundSingleton` class more than once per process — the s
 
 ## Optional-dependency import pattern
 
-Several capabilities (`mongo`, `rabbit`, `redis`, `mcp`, …) are optional extras. Modules that touch them use this exact shape so type checkers see the real symbol and runtime degrades to a pydantic `BaseModel` stand-in:
+Several capabilities (`mongo`, `postgres`, `vault`, `rabbit`, `redis`, `mcp`, …) are optional extras. Modules that touch them use this exact shape so type checkers see the real symbol and runtime degrades to a pydantic `BaseModel` stand-in:
 
 ```python
 from typing import TYPE_CHECKING

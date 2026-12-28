@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from contextlib import suppress
 from types import new_class
 from typing import (
@@ -12,7 +12,7 @@ from typing import (
     overload,
 )
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, create_model
 from typing_extensions import TypeVar
 
 from fastloom.auth.depends import (
@@ -59,6 +59,8 @@ from fastloom.tenant.utils import (
     SettingCacheSchema,
     load_settings,
 )
+from fastloom.vault.lifehooks import VaultHandler
+from fastloom.vault.settings import VaultSettings
 
 TenantName = Annotated[str, StringConstraints(strip_whitespace=True)]
 TenantMapping = MutableMapping[TenantName, TenantNameSchema]
@@ -127,20 +129,21 @@ class Configs(BoundSingleton, Generic[T, V]):
     ) -> None:
         if type(self)._self is not None:
             return
-        super().__init__()
         self.documents_enabled = False
         self.cache_enabled = False
         self.tenant_cls = tenant_cls
         self.service_cls = service_cls
         self.tenant_schema = SettingCacheSchema(self.tenant_cls)
-        self._load_settings_yaml()
-        self._load_tenant_yaml()
+        vault_secrets = self._setup_vault()
+        self._load_settings_yaml(vault_secrets)
+        self._load_tenant_yaml(vault_secrets)
         self.from_ = self._from_()
         self.settings_from = GetSettingsFrom[V](self.from_)
         self.auth = self._auth()
         self.optional_auth = self._optional_auth()
         self._setup_mongo()
         self._setup_redis()
+        super().__init__()
 
     def _setup_mongo(self):
         if not issubclass(self.service_cls, MongoSettings):
@@ -165,7 +168,37 @@ class Configs(BoundSingleton, Generic[T, V]):
             rewrite_cache_meta(BaseCache, global_key_prefix=cache_prefix)
             self.tenant_schema.cache.Meta.model_key_prefix = "tenant_settings"
 
-    def _load_settings_yaml(self):
+    def _setup_vault(self) -> dict[str, Any]:
+        if not issubclass(self.service_cls, VaultSettings):
+            return {}
+        vault_model = create_model(  # ty: ignore[no-matching-overload]
+            f"{self.service_cls.__name__}VaultSettings",
+            __base__=VaultSettings,
+            **{
+                name: (
+                    self.service_cls.model_fields[name].annotation,
+                    self.service_cls.model_fields[name]._copy(),
+                )
+                for name in VaultSettings.model_fields
+                if name in self.service_cls.model_fields
+            },
+        )
+        vault_settings = load_settings(
+            vault_model, defaults_only=True, resolve_vault=False
+        )[DEFAULT_CONFIG_KEY]
+        VaultHandler(vault_settings)
+        if (
+            VaultHandler.enabled
+            and vault_settings.VAULT_SECRET_PATH is not None
+        ):
+            return VaultHandler.read_secret(
+                vault_settings.VAULT_SECRET_PATH, cached=True
+            )
+        return {}
+
+    def _load_settings_yaml(
+        self, defaults_overlay: Mapping[str, Any] | None = None
+    ):
         self.settings = load_settings(
             cast(
                 type[T],
@@ -174,22 +207,27 @@ class Configs(BoundSingleton, Generic[T, V]):
                     (self.service_cls, self.tenant_cls),
                 ),
             ),
+            defaults_overlay=defaults_overlay,
         )
         # ^backward compatibility
         self.general = self.service_cls.model_validate(
-            load_settings(self.service_cls, defaults_only=True)[
-                DEFAULT_CONFIG_KEY
-            ],
+            load_settings(
+                self.service_cls,
+                defaults_only=True,
+                defaults_overlay=defaults_overlay,
+            )[DEFAULT_CONFIG_KEY],
             from_attributes=True,
             extra="ignore",
         )
 
     def _load_tenant_yaml(
         self,
+        defaults_overlay: Mapping[str, Any] | None = None,
     ):
         self.tenant_schema.config_default = load_settings(
             settings_cls=self.tenant_schema.config,
             defaults_only=True,
+            defaults_overlay=defaults_overlay,
         )[DEFAULT_CONFIG_KEY].model_dump()
 
     def _from_(self) -> TenantDependancySelector[T]:
