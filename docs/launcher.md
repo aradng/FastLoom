@@ -117,7 +117,7 @@ The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are regis
 
 ## `reload_app`
 
-Used by the system `/reload` endpoint to trigger a graceful Granian worker reload via `SIGHUP` (works in both `DEBUG=True` and `DEBUG=False`). Gated on `FASTLOOM_GRANIAN_PID == os.getppid()` and atomically deduplicated per reload generation via `O_CREAT | O_EXCL` inside a per-launch `0o700` directory (`FASTLOOM_RELOAD_DIR`) so calling it outside `launch` (tests, scripts, Celery) returns `False` instead of terminating the parent process, stale markers cannot persist across container restarts, and concurrent workers cannot trigger duplicate reloads. Note that Granian ignores `WORKERS_LIFETIME` whenever `DEBUG=True` (`reload=True`).
+Used by the system `/reload` endpoint and MongoDB auth-failure recovery to trigger a graceful Granian worker reload via `SIGHUP` (works in both `DEBUG=True` and `DEBUG=False`). Gated on `FASTLOOM_GRANIAN_PID == os.getppid()` and atomically deduplicated per reload generation via `O_CREAT | O_EXCL` inside a per-launch `0o700` directory (`FASTLOOM_RELOAD_DIR`) so calling it outside `launch` (tests, scripts, Celery) returns `False` instead of terminating the parent process, stale markers cannot persist across container restarts, and concurrent workers cannot trigger duplicate reloads. Note that Granian ignores `WORKERS_LIFETIME` whenever `DEBUG=True` (`reload=True`).
 
 ## Related
 

@@ -11,6 +11,7 @@ Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) und
 - `fastloom.vault.db.VaultDatabaseLease` — loop-free `CredentialProvider` implementation taking a `VaultRoleConfig` (or role string) for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles; rotates lazily at `VAULT_DB_ROTATE_RATIO` (or `ttl - pool_recycle`), recovers out-of-band lease revocations via `sys/leases/lookup`, and revokes leases cleanly via `close()` / `revoke()`.
 - `fastloom.cache.credentials.RedisCredentialProvider`, `build_credential_redis_pool`, `strip_redis_url_credentials` — Vault-free async Redis `CredentialProvider` adapter + connection subclasses for `RedisHandler` and `setup_http_cache`.
 - `fastloom.db.sql.manager.SQLAlchemyManager.attach_credentials` — reusable `do_connect` + shutdown close helper for `PGManager` and any custom async `SQLAlchemyManager` subclass (MySQL, MariaDB, ClickHouse, secondary Postgres pools).
+- `fastloom.db.lifehooks.init_db` / `close_db` — initializes `AsyncMongoClient` + Beanie with optional `CredentialProvider` / `MONGO_VAULT`, reuses the client in healthchecks and transactions, closes/revokes on shutdown, and triggers Granian `SIGHUP` reload on verified auth failures (pair with `WORKERS_LIFETIME` for proactive rolling rotation).
 - `fastloom.vault.schemas.VaultRef`, `VaultRoleConfig`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, role configs, leases, and credentials at the boundary.
 
 ## Setup (Vault Proxy sidecar — recommended)
@@ -112,6 +113,24 @@ default:
 - **Dynamic leases & live sockets:** Existing Redis connections stay authenticated on the initial user until disconnected; when Vault expires a dynamic lease (`ACL DELUSER`), Redis closes live sockets for that user. For zero-error dynamic `REDIS_VAULT` rotation on busy pools, either use a static Vault Redis role (`static: true`) or set `WORKERS_LIFETIME` below the dynamic lease TTL (with `DEBUG=False`) so workers roll gracefully before lease expiry.
 - **Idle connections:** `redis-py`'s `ConnectionPool.ensure_connection()` detects closed sockets and reconnects with fresh credentials before issuing commands; `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s) runs `PING` checks on idle sockets.
 - **Healthcheck & shutdown:** `check_redis_connection` reuses `RedisHandler.redis`, and `RedisHandler.app_lifespan` closes pools and revokes owned dynamic leases on shutdown (re-initializing cleanly on subsequent lifespan cycles). Note: `setup_http_cache` with `REDIS_VAULT` shares `RedisHandler`'s authenticated pool and requires `fastloom[redis]`.
+
+## Dynamic & static rotatable MongoDB credentials (`init_db` / `close_db`)
+
+Set `MONGO_VAULT` to a Vault role name or `{role, static, mount}` mapping with a credential-free `MONGO_URI` (include `?authSource=admin` when Vault creates users in `admin`):
+
+```yaml
+default:
+  VAULT_ADDR: http://vault-proxy:8200
+  MONGO_URI: mongodb://mongo:27017/?authSource=admin
+  MONGO_DATABASE: my_service
+  MONGO_VAULT: mongo-my-service-prod
+```
+
+Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, rotation relies on Granian's graceful worker respawning with zero polling, zero background timers, and zero Beanie monkey-patching:
+
+- **Proactive zero-downtime rotation:** Set `WORKERS_LIFETIME` in `LauncherSettings` below the Vault role TTL (e.g. `1800`s for a `1h` TTL) with `DEBUG=False` (Granian ignores `WORKERS_LIFETIME` when `DEBUG=True`). Granian rolls workers one by one—spawning the new worker with fresh Vault credentials, waiting `RESPAWN_INTERVAL` (`3.5`s default), then gracefully shutting down the old worker.
+- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) verify the lease via `provider.on_auth_error()` (`sys/leases/lookup`) and send `SIGHUP` to the Granian master (`reload_app()`) only when Vault confirms the lease expired or was revoked.
+- **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse the active client from `init_db`, and `close_db()` (wired automatically via `App.close()`) closes the client and revokes owned Vault leases during worker shutdown.
 
 Minimum Vault ACL policy for a service using KV v2 + dynamic database/Redis creds (with `token_no_default_policy = true`):
 

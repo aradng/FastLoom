@@ -65,7 +65,7 @@ Notes:
 
 ## Building reusable checks
 
-The library's built-in checks (`check_mongo_connection`, `check_rabbit_connection`, `check_redis_connection`) all follow the same pattern: open a fresh client, run a single ping with a short timeout, wrap any exception in a domain-specific error. Mirror that for custom checks — don't reuse long-lived clients in a probe (they can hide stale connection state).
+Built-in checks (`check_mongo_connection`, `check_redis_connection`, `check_postgres_connection`, `check_rabbit_connection`) reuse the active initialized client/pool/broker when bound (so `*_VAULT` / `CredentialProvider` pools work with credential-free URIs) and fall back to a short-timeout fresh client otherwise, wrapping failures in a domain-specific error.
 
 ## Related
 

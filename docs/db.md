@@ -4,12 +4,13 @@ Fastloom uses Beanie as the MongoDB ODM. The launcher auto-discovers `Document` 
 
 **Symbols at a glance**
 
-- `fastloom.db.lifehooks.init_db`, `get_models`, `get_mongo_client`, `destroy_db`.
+- `fastloom.db.lifehooks.init_db`, `close_db`, `get_active_mongo_client`, `get_models`, `get_mongo_client`, `destroy_db`.
+- `fastloom.db.transactions.MongoTransactionManager`, `with_transaction` — transaction context manager and decorator (reuse the active `init_db` client when `mongo_uri` is omitted).
 - `fastloom.db.schemas.CreatedAtSchema`, `CreatedUpdatedAtSchema` — timestamp mixins.
 - `fastloom.db.schemas.BasePaginationQuery`, `PaginatedResponse[T]`, `PageLimit`, `PageOffset` — pagination contracts.
 - `fastloom.db.schemas.BaseTenantSettingsDocument` — backing collection for per-tenant settings (Settings collection name: `settings`).
 - `fastloom.db.signals.BaseDocumentSignal`, `SignalsInsert`, `SignalsUpdate`, `SignalsDelete`, `SignalsAll`, `SignalMessage`, `Operations` — auto-publish CRUD events.
-- `fastloom.db.settings.MongoSettings` — `MONGO_URI`, `MONGO_DATABASE`.
+- `fastloom.db.settings.MongoSettings` — `MONGO_URI`, `MONGO_DATABASE`, `MONGO_VAULT` (`VaultRoleConfig | None`, default `None`).
 
 ## Setup
 
@@ -160,7 +161,7 @@ The `_PROJECT_NAME` prefix is set by the launcher from `TC.general.PROJECT_NAME`
 For tests or scripts, bypass the launcher:
 
 ```python
-from fastloom.db.lifehooks import init_db, destroy_db
+from fastloom.db.lifehooks import close_db, destroy_db, init_db
 
 await init_db(
     database_name="test_db",
@@ -169,12 +170,14 @@ await init_db(
 )
 # ... do stuff ...
 await destroy_db("test_db", [User, Order], "mongodb://localhost:27017")
+await close_db()
 ```
 
 `destroy_db` drops the listed collections by default; pass `drop_database=True` to drop the whole DB.
 
 ## Related
 
+- [Vault](vault.md) — `MONGO_VAULT` dynamic/static credentials and rolling worker respawn.
 - [Signals](signals.md) — consuming the auto-published events.
 - [Tenant](tenant.md) — `TenantMixin` and tenant-scoped queries.
 - [Healthcheck](healthcheck.md) — the auto-registered Mongo ping.

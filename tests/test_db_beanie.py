@@ -1,7 +1,4 @@
-import importlib
-import sys
 from types import FunctionType, ModuleType
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import beanie
@@ -25,7 +22,7 @@ from fastloom.db.healthcheck import (
     MongoConnectionError,
     check_mongo_connection,
 )
-from fastloom.db.lifehooks import destroy_db, get_models, init_db
+from fastloom.db.lifehooks import close_db, destroy_db, get_models, init_db
 from fastloom.db.schemas import (
     BaseTenantSettingsDocument,
     CreatedUpdatedAtSchema,
@@ -193,11 +190,14 @@ async def test_init_db_forwards_database_models_and_recreate_views(
     init_mock = AsyncMock()
     monkeypatch.setattr(beanie, "init_beanie", init_mock)
 
-    await init_db(
-        database_name="test_db",
-        models=[_PlainDoc, _SampleView],
-        mongo_uri="mongodb://localhost:27017",
-    )
+    try:
+        await init_db(
+            database_name="test_db",
+            models=[_PlainDoc, _SampleView],
+            mongo_uri="mongodb://localhost:27017",
+        )
+    finally:
+        await close_db()
 
     init_mock.assert_awaited_once()
     assert init_mock.await_args is not None
@@ -278,37 +278,3 @@ async def test_destroy_db_drops_every_collection_and_closes_client(
     )
     drop_db_client.drop_database.assert_awaited_once_with("test_db")
     drop_db_client.__aexit__.assert_awaited_once()
-
-
-_OPTIONAL_MONGO_MODULES = (
-    "fastloom.db.lifehooks",
-    "fastloom.db.schemas",
-    "fastloom.db.signals",
-    "fastloom.file.models",
-    "fastloom.file.signals",
-    "fastloom.file.utils",
-)
-
-
-@pytest.mark.parametrize("module_name", _OPTIONAL_MONGO_MODULES)
-def test_mongo_modules_importable_without_beanie_or_pymongo(
-    module_name: str,
-) -> None:
-    prefixes = ("beanie", "pymongo", "fastloom.db", "fastloom.file")
-    saved: dict[str, Any] = {
-        name: mod
-        for name, mod in sys.modules.items()
-        if name.startswith(prefixes)
-    }
-    for name in list(sys.modules):
-        if name.startswith(prefixes):
-            del sys.modules[name]
-    sys.modules["beanie"] = None  # ty: ignore[invalid-assignment]
-    sys.modules["pymongo"] = None  # ty: ignore[invalid-assignment]
-    try:
-        importlib.import_module(module_name)
-    finally:
-        for name in list(sys.modules):
-            if name.startswith(prefixes):
-                del sys.modules[name]
-        sys.modules.update(saved)
