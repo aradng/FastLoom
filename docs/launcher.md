@@ -7,7 +7,7 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 - `fastloom.launcher.main.app()` — FastAPI factory used by the ASGI server (`factory=True`).
 - `fastloom.launcher.main.main()` — CLI entrypoint installed as `launch`; runs the ASGI server against the factory.
 - `fastloom.launcher.schemas.App` — declarative pydantic model your `app.py` exports.
-- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`.
+- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `LOOP`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`.
 - `fastloom.launcher.utils.combine_lifespans` — compose multiple `Lifespan` context managers into one.
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
@@ -100,6 +100,7 @@ class LauncherSettings(BaseModel):
     DEBUG: bool = True             # enables live reload
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False  # when True, /tenant_* is reachable through API_PREFIX too
+    LOOP: Loops = Loops.auto
     HTTP_MODE: HTTPModes = HTTPModes.auto
     BACKLOG: int = 1024
     BACKPRESSURE: int | None = None  # None -> server default (backlog // workers)

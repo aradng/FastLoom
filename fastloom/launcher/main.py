@@ -1,5 +1,4 @@
 import logging
-import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -9,7 +8,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
 from granian import Granian
-from granian.constants import Interfaces, Loops
+from granian.constants import Interfaces
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
@@ -168,7 +167,7 @@ def main():
         port=launcher_settings.APP_PORT,
         interface=Interfaces.ASGI,
         workers=launcher_settings.WORKERS,
-        loop=Loops.auto if sys.platform == "win32" else Loops.uvloop,
+        loop=launcher_settings.LOOP,
         http=launcher_settings.HTTP_MODE,
         backlog=launcher_settings.BACKLOG,
         backpressure=launcher_settings.BACKPRESSURE,
