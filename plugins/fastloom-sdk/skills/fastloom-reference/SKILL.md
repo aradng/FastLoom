@@ -19,7 +19,7 @@ This skill bundles the full fastloom documentation. When the user asks about a f
 | Beanie models, mixins (`CreatedUpdatedAtSchema`), `BasePaginationQuery`, `BaseDocumentSignal` | `docs/db.md` |
 | Async SQLAlchemy 2.0 (`SQLAlchemyManager`, `PGManager`, `PGSession`, `PostgresSettings`, healthcheck) | `docs/postgres.md` |
 | HashiCorp Vault (`VaultSettings`, `VaultHandler`, `vault://` refs, `VaultDatabaseLease`, Postgres rotation) | `docs/vault.md` |
-| Feature Flags (`UnleashSettings`, `UnleashHandler`, `BaseFlags`, `Flag`, `GlobalFlag`, `unleash_lifespan`, `require_feature`) | `docs/flags.md` |
+| Feature Flags (`UnleashSettings`, `UnleashHandler`, `BaseFlags`, `Flag`, `GlobalFlag`, `unleash_lifespan`) | `docs/flags.md` |
 | `RabbitSubscriber` / `KafkaSubscriber`, publishers, subscribers, retry/backoff (DLX for Rabbit, ack_policy+jitter for Kafka), `init_streams` | `docs/signals.md` |
 | `RedisHandler`, `BaseCache` / `BaseTenantSettingCache`, `HostTenantMapping`, `RedisGuardGate` | `docs/cache.md` |
 | `init_healthcheck`, auto-registered checks, custom handlers | `docs/healthcheck.md` |

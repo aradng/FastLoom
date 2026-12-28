@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Self
@@ -9,6 +10,7 @@ from starlette.types import Lifespan
 
 from fastloom.auth import Claims
 from fastloom.extras import UNLEASH_INSTALLED
+from fastloom.flags.schemas import UnleashContext, UnleashVariant
 from fastloom.flags.settings import UnleashMode, UnleashSettings
 from fastloom.meta import BoundSingleton
 from fastloom.settings.base import ProjectSettings
@@ -43,6 +45,12 @@ class UnleashHandler(BoundSingleton):
                 "UNLEASH_ENABLED is True but UnleashClient is not installed; "
                 "install fastloom[unleash]"
             )
+        assert settings.UNLEASH_URL is not None
+        resolved_app_name = (
+            settings.UNLEASH_APP_NAME
+            if settings.UNLEASH_APP_NAME is not None
+            else (app_name if app_name is not None else "fastloom")
+        )
         mode = (
             StreamingOptions()
             if settings.UNLEASH_MODE == UnleashMode.STREAMING
@@ -52,8 +60,8 @@ class UnleashHandler(BoundSingleton):
             )
         )
         client = UnleashClient(
-            url=str(settings.UNLEASH_URL),
-            app_name=settings.UNLEASH_APP_NAME or app_name or "fastloom",
+            url=settings.UNLEASH_URL,
+            app_name=resolved_app_name,
             api_key=settings.UNLEASH_API_TOKEN,
             mode=mode,
             metrics=MetricsOptions(
@@ -61,47 +69,79 @@ class UnleashHandler(BoundSingleton):
                 disabled=settings.UNLEASH_METRICS_DISABLED,
             ),
         )
-        client.initialize_client()
+        try:
+            client.initialize_client()
+        except BaseException:
+            client.destroy()
+            raise
         self.client = client
         self.enabled = True
         super().__init__()
 
+    @staticmethod
+    def _ambient_context(
+        ctx_fields: dict[str, Any],  # NOTE: Unleash context fields
+        properties: dict[str, str],
+    ) -> None:
+        if (claims := Claims.get(None)) is not None:
+            ctx_fields["user_id"] = str(claims.id)
+            properties["email"] = claims.email
+            if claims.roles:
+                properties["roles"] = ",".join(claims.roles)
+            if (org := claims.organization) is not None:
+                properties["organization"] = str(org.id)
+                properties["organizationName"] = org.name
+        if (tenant := Tenant.get(None)) is not None:
+            properties["tenant"] = tenant
+
+    @staticmethod
+    def _merge_extra(
+        extra: UnleashContext | Mapping[str, Any],  # NOTE: wire context
+        ctx_fields: dict[str, Any],
+        properties: dict[str, str],
+    ) -> None:
+        items = (
+            extra.to_unleash_dict().items()
+            if isinstance(extra, UnleashContext)
+            else extra.items()
+        )
+        for key, value in items:
+            if key == "properties":
+                if value is None:
+                    continue
+                if not isinstance(value, Mapping):
+                    raise TypeError(
+                        "Unleash context 'properties' must be a mapping"
+                    )
+                properties.update({str(k): str(v) for k, v in value.items()})
+            elif key == "userId":
+                ctx_fields["user_id"] = value
+            else:
+                ctx_fields[key] = value
+
     @classmethod
     def _build_context(
         cls,
-        extra: Mapping[str, Any] | None = None,  # NOTE: Unleash context dict
+        extra: UnleashContext | Mapping[str, Any] | None = None,  # NOTE: wire
         *,
         use_ambient_context: bool = True,
-    ) -> dict[str, Any]:
-        ctx: dict[str, Any] = {}
-        properties: dict[str, Any] = {}
+    ) -> dict[str, Any]:  # NOTE: Unleash SDK context dict
+        ctx_fields: dict[str, Any] = {}
+        properties: dict[str, str] = {}
         if use_ambient_context:
-            if (claims := Claims.get(None)) is not None:
-                ctx["userId"] = str(claims.id)
-                properties["email"] = claims.email
-                if claims.roles:
-                    properties["roles"] = ",".join(claims.roles)
-                if claims.organization is not None:
-                    properties["organization"] = str(claims.organization.id)
-                    properties["organizationName"] = claims.organization.name
-            if (tenant := Tenant.get(None)) is not None:
-                properties["tenant"] = tenant
+            cls._ambient_context(ctx_fields, properties)
         if extra is not None:
-            for key, value in extra.items():
-                if key == "properties" and isinstance(value, Mapping):
-                    properties.update(value)
-                else:
-                    ctx[key] = value
-        if properties:
-            ctx["properties"] = properties
-        return ctx
+            cls._merge_extra(extra, ctx_fields, properties)
+        return UnleashContext(
+            **ctx_fields, properties=properties
+        ).to_unleash_dict()
 
     @classmethod
     def is_enabled(
         cls,
         feature: str,
         *,
-        context: Mapping[str, Any] | None = None,
+        context: UnleashContext | Mapping[str, Any] | None = None,
         default: bool = False,
         use_ambient_context: bool = True,
     ) -> bool:
@@ -120,26 +160,27 @@ class UnleashHandler(BoundSingleton):
         cls,
         feature: str,
         *,
-        context: Mapping[str, Any] | None = None,
+        context: UnleashContext | Mapping[str, Any] | None = None,
         use_ambient_context: bool = True,
-    ) -> dict[str, Any]:  # NOTE: Unleash variant payload
+    ) -> UnleashVariant:
         if not cls.enabled:
-            return {"name": "disabled", "enabled": False}
-        return cls.client.get_variant(
+            return UnleashVariant()
+        raw = cls.client.get_variant(
             feature,
             cls._build_context(
                 context, use_ambient_context=use_ambient_context
             ),
         )
+        return UnleashVariant.model_validate(raw)
 
     @classmethod
     def close(cls) -> None:
-        if cls._self is not None:
-            try:
-                if cls.enabled:
-                    cls.client.destroy()
-            finally:
-                cls.unbind()
+        instance = cls._self
+        if instance is None:
+            return
+        cls.unbind()
+        if instance.enabled:
+            instance.client.destroy()
 
     @classmethod
     @asynccontextmanager
@@ -149,11 +190,11 @@ class UnleashHandler(BoundSingleton):
         *,
         app_name: str | None = None,
     ) -> AsyncGenerator[Self]:
-        instance = cls(settings, app_name=app_name)
+        instance = await asyncio.to_thread(cls, settings, app_name=app_name)
         try:
             yield instance
         finally:
-            cls.close()
+            await asyncio.to_thread(cls.close)
 
     @classmethod
     def app_lifespan(
@@ -172,12 +213,13 @@ class UnleashHandler(BoundSingleton):
 
 @asynccontextmanager
 async def unleash_lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-    project_name = (
-        Configs[ProjectSettings].general.PROJECT_NAME
-        if isinstance(Configs[ProjectSettings].general, ProjectSettings)
-        else None
-    )
+    settings = Configs[UnleashSettings].general
     async with UnleashHandler.lifespan(
-        Configs[UnleashSettings].general, app_name=project_name
+        settings,
+        app_name=(
+            settings.PROJECT_NAME
+            if isinstance(settings, ProjectSettings)
+            else None
+        ),
     ):
         yield

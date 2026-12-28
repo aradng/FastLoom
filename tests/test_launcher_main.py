@@ -12,6 +12,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 import fastloom.launcher.main as launcher_main
+from fastloom.flags.lifehooks import unleash_lifespan
+from fastloom.flags.settings import UnleashSettings
 from fastloom.launcher.schemas import App
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.mcp.lifehooks import get_mcp, get_mcp_asgi
@@ -375,3 +377,24 @@ def test_mcp_exact_route_preserves_asyncapi_404_and_hides_internal_routes(
         assert "secret" not in tools_res.text
         assert "tenant_settings" not in tools_res.text
         assert "reload" not in tools_res.text
+
+
+def test_launcher_lifespans_include_unleash_only_when_mixed_in() -> None:
+    class _WithUnleash(_FullLauncherSettings, UnleashSettings): ...
+
+    _bind_settings(
+        _WithUnleash(
+            ENVIRONMENT="test",
+            PROJECT_NAME="demo",
+            OTEL_ENABLED=0,
+            UNLEASH_ENABLED=False,
+        )
+    )
+    assert unleash_lifespan in launcher_main._lifespans(App())
+
+    _bind_settings(
+        _FullLauncherSettings(
+            ENVIRONMENT="test", PROJECT_NAME="demo", OTEL_ENABLED=0
+        )
+    )
+    assert unleash_lifespan not in launcher_main._lifespans(App())

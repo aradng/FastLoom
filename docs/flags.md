@@ -4,10 +4,10 @@ Fastloom integrates [Unleash](https://www.getunleash.io/) (`UnleashClient >= 7`,
 
 **Symbols at a glance**
 
-- `fastloom.flags.settings.UnleashSettings` / `UnleashMode` — `UNLEASH_URL`, `UNLEASH_API_TOKEN` (env-backed, redacted in `repr`), `UNLEASH_APP_NAME`, `UNLEASH_MODE` (`polling` | `streaming`), `UNLEASH_REFRESH_INTERVAL` (`15`s), `UNLEASH_METRICS_INTERVAL` (`60`s), `UNLEASH_METRICS_DISABLED` (`False`), `UNLEASH_PROJECT_NAME` (polling mode only), `UNLEASH_ENABLED` (`True`).
-- `fastloom.flags.lifehooks.UnleashHandler` / `unleash_lifespan` — `BoundSingleton` composed into the launcher lifespan whenever `Settings` inherits `UnleashSettings`, with `lifespan()` and `app_lifespan()` helpers for standalone workers/tests.
-- `fastloom.flags.schema.BaseFlags`, `Flag[T]`, `GlobalFlag[T]` — typed, Pydantic-validated descriptor schema for boolean and variant (`string`, `number`, `json`, `csv`, bare variant name) flags with inline access, FastAPI DI (`.dep`), boolean `.require()` / `.guard()` decorators, explicit worker context (`.get(...)`), and async-safe test overrides (`.override(...)`).
-- `fastloom.flags.depends.require_feature` — lightweight string-based FastAPI dependency that raises `HTTPException` when a flag is off.
+- `fastloom.flags.settings.UnleashSettings` / `UnleashMode` — `UNLEASH_URL` and `UNLEASH_API_TOKEN` (both `OptionalEnv` env-backed; `UNLEASH_API_TOKEN` redacted in `repr`), `UNLEASH_APP_NAME`, `UNLEASH_MODE` (`polling` | `streaming`), `UNLEASH_REFRESH_INTERVAL` (`15`s), `UNLEASH_METRICS_INTERVAL` (`60`s), `UNLEASH_METRICS_DISABLED` (`False`), `UNLEASH_PROJECT_NAME` (polling mode only), `UNLEASH_ENABLED` (`True`).
+- `fastloom.flags.lifehooks.UnleashHandler` / `unleash_lifespan` — `BoundSingleton` composed into the launcher lifespan whenever `Settings` inherits `UnleashSettings`, with `lifespan()` and `app_lifespan()` helpers for standalone workers/tests (offloading blocking client init/teardown via `asyncio.to_thread`).
+- `fastloom.flags.schemas.BaseFlags`, `Flag[T]`, `GlobalFlag[T]` — typed, Pydantic-validated read-only descriptor schema for boolean (`is_enabled`) and variant (`string`, `number`, `json`, `csv`, bare variant name) flags with inline access, FastAPI DI (`.dep`, `.required`, `.require(...)`), boolean `.guard(...)` decorators, explicit worker context (`.get(...)`), `default_factory` / mutable-default copy safety, and async-safe test overrides (`.override(...)`).
+- `fastloom.flags.schemas.UnleashContext`, `UnleashVariant`, `VariantPayload`, `PayloadType` — Pydantic boundary models for Unleash context and variant payloads.
 
 ## Setup
 
@@ -35,7 +35,7 @@ Declare your service's flags in one typed class. Attribute names auto-derive keb
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
-from fastloom.flags.schema import BaseFlags, Flag, GlobalFlag
+from fastloom.flags.schemas import BaseFlags, Flag, GlobalFlag
 
 
 class QuotaConfig(BaseModel):
@@ -49,21 +49,23 @@ class AppFlags(BaseFlags):
     NEW_ENGINE: Flag[bool] = Flag("new-engine-v2", default=False)
     MAX_ITEMS: Flag[Annotated[int, Field(ge=1, le=500)]] = Flag(default=5)
     TIER: Flag[Literal["free", "pro"]] = Flag(default="free")
-    QUOTA: Flag[QuotaConfig] = Flag(default=QuotaConfig())
+    QUOTA: Flag[QuotaConfig] = Flag(default_factory=QuotaConfig)
 
 
 Flags = AppFlags()
 ```
 
-Class access (`AppFlags.MAX_ITEMS`) returns the `Flag[T]` descriptor (for DI, decorators, worker context, and overrides); instance access (`Flags.MAX_ITEMS`) evaluates live to `T`:
+Class access (`AppFlags.MAX_ITEMS`) returns the read-only `Flag[T]` descriptor (for DI, decorators, worker context, and overrides); instance access (`Flags.MAX_ITEMS`) evaluates live to `T`. `.dep`, `.required`, and `.require(...)` return FastAPI `Depends(...)` objects directly (using `async def` callables so microsecond Rust evaluations stay on the event loop):
 
 ```python
 from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from flags import AppFlags, Flags
+from settings import TC
 
 router = APIRouter()
+type MaxItems = Annotated[int, AppFlags.MAX_ITEMS.dep]
 
 
 # 1. Plain if / inline read
@@ -71,11 +73,17 @@ if Flags.NEW_ENGINE:
     limit = Flags.MAX_ITEMS
 
 
-# 2. FastAPI DI (typed value + boolean route gate)
-@router.post("/items", dependencies=[Depends(AppFlags.NEW_ENGINE.require())])
-async def create_item(
-    max_items: Annotated[int, Depends(AppFlags.MAX_ITEMS.dep)],
-):
+# 2. FastAPI DI (note: place auth/tenant deps before scoped flag gates in
+#    route `dependencies=[...]` because FastAPI runs route dependencies before
+#    endpoint parameter dependencies)
+@router.post(
+    "/items",
+    dependencies=[
+        Depends(TC.auth.get_claims),
+        AppFlags.NEW_ENGINE.required,  # or .require(status_code=403, detail="...")
+    ],
+)
+async def create_item(max_items: MaxItems):
     return {"max_items": max_items}
 
 
@@ -84,11 +92,11 @@ async def create_item(
 async def beta_handler(): ...
 
 
-# 4. Workers (Celery / Kafka) with explicit user/org/tenant context
+# 4. Workers (Celery / Kafka) — explicit context never mixes with ambient Claims
 limit = AppFlags.MAX_ITEMS.get(user_id="u-1", org_id="org-1", tenant="acme")
 ```
 
-For invalid Unleash UI payloads (e.g. non-numeric string for an `int` flag or out-of-range value), `Flag.get()` logs a warning and returns `default` instead of crashing the request.
+For invalid Unleash UI payloads (e.g. non-numeric string for an `int` flag or out-of-range value), `Flag.get()` logs at `ERROR` (capturing in Sentry) and returns `default` instead of crashing the request.
 
 ## Testing
 
