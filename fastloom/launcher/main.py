@@ -13,6 +13,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
 from fastloom.cache.http import setup_http_cache
+from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
 from fastloom.db.sql.lifehooks import pg_lifespan
@@ -54,17 +55,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
-
-    if Configs.cache_enabled:
-        from aredis_om import Migrator
-
-        await Migrator().run()
-
     yield
 
 
 def _lifespans(service_app: Any) -> list[Any]:
     lifespans: list[Any] = [lifespan]
+    if isinstance(Configs[RedisSettings].general, RedisSettings):
+        lifespans.append(
+            RedisHandler.app_lifespan(Configs[RedisSettings].general)
+        )
     if POSTGRES_INSTALLED and isinstance(
         Configs[PostgresSettings].general, PostgresSettings
     ):

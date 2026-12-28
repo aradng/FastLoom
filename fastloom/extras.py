@@ -5,8 +5,9 @@ AIO_PIKA_INSTALLED = is_installed("aio_pika")
 CONFLUENT_KAFKA_INSTALLED = is_installed("confluent_kafka")
 PYDANTIC_AI_INSTALLED = is_installed("pydantic_ai")
 FASTMCP_INSTALLED = is_installed("fastmcp")
-AREDIS_OM_INSTALLED = is_installed("aredis_om")
-REDIS_FASTAPI_INSTALLED = is_installed("redis_fastapi")
+REDIS_INSTALLED = is_installed("redis")
+AREDIS_OM_INSTALLED = REDIS_INSTALLED and is_installed("aredis_om")
+REDIS_FASTAPI_INSTALLED = REDIS_INSTALLED and is_installed("redis_fastapi")
 REQUESTS_INSTALLED = is_installed("requests") and is_installed(
     "opentelemetry.instrumentation.requests"
 )

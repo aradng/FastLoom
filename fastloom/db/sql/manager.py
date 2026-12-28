@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from abc import abstractmethod
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
@@ -15,7 +14,7 @@ from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
 from fastloom.vault.db import VaultDatabaseLease
-from fastloom.vault.lifehooks import VaultHandler
+from fastloom.vault.schemas import VaultRoleConfig
 
 if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
     from sqlalchemy import event
@@ -34,17 +33,68 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     settings: T
     engine: AsyncEngine
     _session_factory: async_sessionmaker[AsyncSession]
+    _vault_lease: VaultDatabaseLease | None
 
     def __init__(self, settings: T) -> None:
         self.settings = settings
-        self.get_engine()
-        self.get_session_factory()
-        self.instrument()
+        self._vault_lease = None
+        try:
+            self.get_engine()
+            self.get_session_factory()
+            self.instrument()
+        except BaseException:
+            if self._vault_lease is not None:
+                self._vault_lease.revoke_sync()
+                self._vault_lease = None
+            raise
         super().__init__()
 
     @abstractmethod
     def get_engine(self) -> AsyncEngine:
         raise NotImplementedError
+
+    def attach_vault_lease(
+        self,
+        engine: AsyncEngine,
+        config: VaultRoleConfig | str,
+        *,
+        pool_recycle: int | None = None,
+        user_param: str = "user",
+        password_param: str = "password",
+    ) -> VaultDatabaseLease:
+        if self._vault_lease is not None:
+            raise RuntimeError(
+                "A Vault database lease is already attached to this manager"
+            )
+        resolved_recycle = (
+            pool_recycle
+            if pool_recycle is not None
+            else getattr(engine.sync_engine.pool, "_recycle", None)
+        )
+        lease = VaultDatabaseLease(config, pool_recycle=resolved_recycle)
+
+        @event.listens_for(engine.sync_engine, "do_connect")
+        def _inject_vault_creds(
+            dialect: Dialect,
+            _conn_rec: ConnectionPoolEntry,
+            cargs: Sequence[Any],  # NOTE: DBAPI positional args
+            cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
+        ) -> Any:
+            creds = lease.get_cached_credentials()
+            if creds is None:
+                creds = await_only(lease.get_credentials_async())
+            cparams[user_param], cparams[password_param] = creds
+            try:
+                return dialect.connect(*cargs, **cparams)
+            except Exception:
+                refreshed = await_only(lease.refresh_if_invalid_async(*creds))
+                if refreshed is None:
+                    raise
+                cparams[user_param], cparams[password_param] = refreshed
+                return dialect.connect(*cargs, **cparams)
+
+        self._vault_lease = lease
+        return lease
 
     def _instrument(self) -> None:
         if not OTEL_SQLALCHEMY_INSTALLED:
@@ -64,11 +114,18 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
 
     @classmethod
     async def close(cls) -> None:
-        if cls._self is not None:
-            try:
-                await cls.engine.dispose()
-            finally:
+        instance = cls._self
+        if instance is None:
+            return
+        lease = instance._vault_lease
+        instance._vault_lease = None
+        try:
+            await instance.engine.dispose()
+        finally:
+            if cls._self is instance:
                 cls.unbind()
+            if lease is not None:
+                await lease.revoke()
 
     @classmethod
     @asynccontextmanager
@@ -112,19 +169,9 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
 
 
 class PGManager(SQLAlchemyManager[PostgresSettings]):
-    _vault_lease: VaultDatabaseLease | None = None
-
     def get_engine(self) -> AsyncEngine:
         if hasattr(self, "engine"):
             return self.engine
-        if (
-            self.settings.POSTGRES_VAULT_ROLE is not None
-            and not VaultHandler.enabled
-        ):
-            raise RuntimeError(
-                "POSTGRES_VAULT_ROLE is set but Vault is not enabled "
-                "(set VAULT_ADDR)"
-            )
         engine = create_async_engine(
             self.settings.POSTGRES_DSN,
             echo=False,
@@ -134,52 +181,14 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
-        lease: VaultDatabaseLease | None = None
-        if self.settings.POSTGRES_VAULT_ROLE is not None:
-            lease = VaultDatabaseLease(
-                self.settings.POSTGRES_VAULT_ROLE,
-                static=self.settings.POSTGRES_VAULT_STATIC,
+        if self.settings.POSTGRES_VAULT is not None:
+            self.attach_vault_lease(
+                engine,
+                self.settings.POSTGRES_VAULT,
                 pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             )
-
-            @event.listens_for(engine.sync_engine, "do_connect")
-            def _inject_vault_creds(
-                dialect: Dialect,
-                _conn_rec: ConnectionPoolEntry,
-                cargs: Sequence[Any],  # NOTE: DBAPI positional args
-                cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
-            ) -> Any:
-                creds = lease.get_cached_credentials()
-                if creds is None:
-                    creds = await_only(
-                        asyncio.to_thread(lease.get_credentials)
-                    )
-                cparams["user"], cparams["password"] = creds
-                try:
-                    return dialect.connect(*cargs, **cparams)
-                except Exception:
-                    refreshed = await_only(
-                        asyncio.to_thread(lease.refresh_if_invalid, *creds)
-                    )
-                    if refreshed is None:
-                        raise
-                    cparams["user"], cparams["password"] = refreshed
-                    return dialect.connect(*cargs, **cparams)
-
-        self._vault_lease = lease
         self.engine = engine
         return self.engine
-
-    @classmethod
-    async def close(cls) -> None:
-        if cls._self is None:
-            return
-        lease = cls._vault_lease
-        try:
-            await super().close()
-        finally:
-            if lease is not None:
-                await lease.revoke()
 
 
 type PGSession = Annotated[
