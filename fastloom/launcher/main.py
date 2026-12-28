@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -25,6 +26,7 @@ from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
     combine_lifespans,
+    configure_reload_hooks,
     get_app,
     get_settings_cls,
     get_tenant_cls,
@@ -46,6 +48,7 @@ from fastloom.signals.rabbit.depends import (
 )
 from fastloom.signals.rabbit.settings import RabbitmqSettings
 from fastloom.tenant.settings import Configs
+from fastloom.tenant.utils import DEFAULT_CONFIG_KEY, load_settings
 
 logger: Logger = logging.getLogger(__name__)
 
@@ -171,10 +174,26 @@ def app():
     return app
 
 
-def main():
-    Configs(get_settings_cls(), get_tenant_cls())
-    launcher_settings = Configs[LauncherSettings].general
-    Granian(
+def _load_launcher_settings() -> LauncherSettings:
+    # NOTE: load only LauncherSettings in the Granian master process — never
+    # bind Configs, VaultHandler, or RedisHandler before server.serve(), or
+    # forked workers (Python 3.12/3.13) inherit stale singletons and leases.
+    return load_settings(
+        LauncherSettings, defaults_only=True, resolve_vault=False
+    )[DEFAULT_CONFIG_KEY]
+
+
+def main() -> None:
+    launcher_settings = _load_launcher_settings()
+    if (
+        launcher_settings.WORKERS_LIFETIME is not None
+        and launcher_settings.DEBUG
+    ):
+        logger.warning(
+            "WORKERS_LIFETIME is ignored by Granian when DEBUG=True "
+            "(reload enabled); set DEBUG=False for rolling worker respawn"
+        )
+    server = Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,
         port=launcher_settings.APP_PORT,
@@ -189,6 +208,11 @@ def main():
             launcher_settings.RESPAWN_FAILED_WORKERS
             and not launcher_settings.DEBUG
         ),
+        respawn_interval=launcher_settings.RESPAWN_INTERVAL,
+        workers_lifetime=launcher_settings.WORKERS_LIFETIME,
+        workers_kill_timeout=launcher_settings.WORKERS_KILL_TIMEOUT,
         reload=launcher_settings.DEBUG,
         factory=True,
-    ).serve()
+    )
+    configure_reload_hooks(server, os.getpid())
+    server.serve()

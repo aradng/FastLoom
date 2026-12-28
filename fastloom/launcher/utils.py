@@ -1,8 +1,10 @@
 import importlib.util
 import logging
 import os
+import shutil
 import signal
 import sys
+import tempfile
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
@@ -100,23 +102,69 @@ def setup_brokers() -> None:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
 
 
-def reload_app():
-    import inspect
-    from pathlib import Path
+_GRANIAN_PID_ENV = "FASTLOOM_GRANIAN_PID"
+_RELOAD_DIR_ENV = "FASTLOOM_RELOAD_DIR"
+_RELOAD_GEN_ENV = "FASTLOOM_RELOAD_GEN"
 
-    from fastloom.launcher.settings import LauncherSettings
-    from fastloom.tenant.settings import Configs
+logger = logging.getLogger(__name__)
 
-    Path(
-        next(
-            filter(
-                lambda x: __name__.split(".")[0] not in x.filename,
-                inspect.stack(),
+
+def reload_marker_path(reload_dir: str | Path, generation: int) -> Path:
+    return Path(reload_dir) / f"gen-{generation}"
+
+
+def configure_reload_hooks(server: Any, master_pid: int) -> Path:
+    reload_dir = Path(tempfile.mkdtemp(prefix="fastloom-reload-"))
+    generation = 0
+    os.environ[_GRANIAN_PID_ENV] = str(master_pid)
+    os.environ[_RELOAD_DIR_ENV] = str(reload_dir)
+    os.environ[_RELOAD_GEN_ENV] = "0"
+
+    @server.on_reload
+    def _advance_reload_generation() -> None:
+        nonlocal generation
+        generation += 1
+        os.environ[_RELOAD_GEN_ENV] = str(generation)
+        if generation >= 2:
+            reload_marker_path(reload_dir, generation - 2).unlink(
+                missing_ok=True
             )
-        ).filename
-    ).touch()
-    if not Configs[LauncherSettings].general.DEBUG:
-        os.kill(os.getppid(), signal.SIGHUP)
+
+    @server.on_shutdown
+    def _cleanup_reload_markers() -> None:
+        shutil.rmtree(reload_dir, ignore_errors=True)
+
+    return reload_dir
+
+
+def reload_app() -> bool:
+    try:
+        pid = int(os.environ[_GRANIAN_PID_ENV])
+        reload_dir = os.environ[_RELOAD_DIR_ENV]
+        generation = int(os.environ.get(_RELOAD_GEN_ENV, "0"))
+    except (KeyError, ValueError):
+        return False
+    if not reload_dir or pid != os.getppid():
+        return False
+    marker = reload_marker_path(reload_dir, generation)
+    try:
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    except OSError:
+        logger.warning(
+            "Failed to create reload marker %s; skipping SIGHUP",
+            marker,
+            exc_info=True,
+        )
+        return False
+    os.close(fd)
+    try:
+        os.kill(pid, signal.SIGHUP)
+    except BaseException:
+        marker.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def combine_lifespans[AppT](
