@@ -5,7 +5,7 @@ Logfire + OpenTelemetry + Sentry, configured from a single settings mixin. Instr
 **Symbols at a glance**
 
 - `fastloom.monitoring.InitMonitoring` — context manager that configures everything.
-- `fastloom.monitoring.Instruments` — enum of supported integrations (`REDIS`, `CELERY`, `RABBIT`, `HTTPX`, `REQUESTS`, `METRICS`, `MONGODB`, `PYDANTIC`, `PYDANTIC_AI`, `OPENAI`). Kafka is absent on purpose — it is traced by a FastStream middleware, see [Signals](signals.md#telemetry).
+- `fastloom.monitoring.Instruments` — enum of supported integrations (`REDIS`, `CELERY`, `RABBIT`, `HTTPX`, `REQUESTS`, `METRICS`, `MONGODB`, `ASYNCPG`, `PYDANTIC`, `PYDANTIC_AI`, `OPENAI`). Kafka is absent on purpose — it is traced by a FastStream middleware, see [Signals](signals.md#telemetry).
 - `fastloom.monitoring.infer_instruments` — auto-picks instruments based on `Settings` mixins.
 - `fastloom.monitoring.SuppressOtelForPathsMiddleware` — disables instrumentation on regex-matched paths.
 - `fastloom.monitoring.instrument_*` — per-integration helpers (`instrument_fastapi`, `instrument_httpx`, etc.).
@@ -44,7 +44,11 @@ class ObservabilitySettings(MonitoringSettings, OtelConfig):
 | `RabbitmqSettings` in mixin chain | `RABBIT` |
 | `MongoSettings` in mixin chain | `MONGODB` |
 | `ObservabilitySettings.METRICS=True` | `METRICS` (system metrics: cpu, mem, …) |
+| `requests` + `opentelemetry-instrumentation-requests` importable | `REQUESTS` |
+| `celery` + `opentelemetry-instrumentation-celery` importable | `CELERY` |
+| `asyncpg` + `opentelemetry-instrumentation-asyncpg` importable | `ASYNCPG` |
 | `pydantic_ai` importable | `PYDANTIC_AI` |
+| `openai` importable (and `pydantic_ai` not installed) | `OPENAI` |
 
 ## Custom instruments
 

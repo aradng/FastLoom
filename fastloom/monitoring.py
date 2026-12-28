@@ -26,8 +26,12 @@ from sentry_sdk.integrations.logging import LoggingIntegration
 from fastloom.cache.settings import RedisSettings
 from fastloom.db.settings import MongoSettings
 from fastloom.extras import (
+    ASYNCPG_INSTALLED,
+    CELERY_INSTALLED,
     FASTMCP_INSTALLED,
+    OPENAI_INSTALLED,
     PYDANTIC_AI_INSTALLED,
+    REQUESTS_INSTALLED,
 )
 from fastloom.observability.settings import ObservabilitySettings, OtelConfig
 from fastloom.settings.base import FastAPISettings
@@ -264,6 +268,10 @@ def instrument_pydantic_ai():
     logfire.instrument_pydantic_ai()
 
 
+def instrument_asyncpg():
+    logfire.instrument_asyncpg()
+
+
 class Instruments(Enum):
     REDIS = member(instrument_redis)
     CELERY = member(instrument_celery)
@@ -272,6 +280,7 @@ class Instruments(Enum):
     REQUESTS = member(instrument_requests)
     METRICS = member(instrument_metrics)
     MONGODB = member(instrument_mongodb)
+    ASYNCPG = member(instrument_asyncpg)
     PYDANTIC = member(instrument_pydantic)
     PYDANTIC_AI = member(instrument_pydantic_ai)
     OPENAI = member(instrument_openai)
@@ -322,8 +331,16 @@ def infer_instruments[T: BaseModel](settings: T) -> list[Instruments]:
         instruments.append(Instruments.MONGODB)
     if isinstance(settings, ObservabilitySettings) and settings.METRICS:
         instruments.append(Instruments.METRICS)
+    if REQUESTS_INSTALLED:
+        instruments.append(Instruments.REQUESTS)
+    if CELERY_INSTALLED:
+        instruments.append(Instruments.CELERY)
+    if ASYNCPG_INSTALLED:
+        instruments.append(Instruments.ASYNCPG)
     if PYDANTIC_AI_INSTALLED:
         instruments.append(Instruments.PYDANTIC_AI)
+    elif OPENAI_INSTALLED:
+        instruments.append(Instruments.OPENAI)
     return instruments
 
 
