@@ -4,6 +4,7 @@ import asyncio
 import logging
 import threading
 import time
+import weakref
 
 from fastloom.vault.lifehooks import VaultHandler
 from fastloom.vault.schemas import (
@@ -23,11 +24,19 @@ class VaultDatabaseLease:
         mount_point: str | None = None,
         pool_recycle: int | None = None,
     ) -> None:
+        if not VaultHandler.enabled:
+            raise RuntimeError(
+                f"Vault role {role!r} is configured but Vault is not enabled "
+                "(set VAULT_ADDR)"
+            )
         self.role = role
         self.static = static
         self.mount_point = mount_point
         self._pool_recycle = pool_recycle
         self._lock = threading.Lock()
+        self._async_locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, asyncio.Lock
+        ] = weakref.WeakKeyDictionary()
         self._expires_at = 0.0
         self._rotate_at = 0.0
         self._auth_retry_after = 0.0
@@ -45,6 +54,14 @@ class VaultDatabaseLease:
                     role, mount_point=mount_point
                 )
             )
+
+    def _get_async_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._async_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._async_locks[loop] = lock
+        return lock
 
     def _record_dynamic(
         self, creds: DatabaseCredentials, *, keep_prior: bool = True
@@ -65,12 +82,20 @@ class VaultDatabaseLease:
         self._expires_at = now + ttl
         if self._pool_recycle is None:
             rotate_after = ttl * 0.5
+        elif self._pool_recycle <= 0:
+            logger.warning(
+                "Vault role %s has pool_recycle (%ds) <= 0; pooled "
+                "connections may outlive the dynamic role",
+                self.role,
+                self._pool_recycle,
+            )
+            rotate_after = ttl * 0.5
         else:
             min_overlap = self._pool_recycle + min(60.0, ttl * 0.1)
             if min_overlap > ttl * 0.75:
                 logger.warning(
                     "Vault role %s lease_duration (%ds) is too short for "
-                    "POSTGRES_POOL_RECYCLE (%ds); pooled connections may "
+                    "pool_recycle (%ds); pooled connections may "
                     "outlive the dynamic role",
                     self.role,
                     creds.lease_duration,
@@ -132,6 +157,16 @@ class VaultDatabaseLease:
                     raise
             return self._creds.username, self._creds.password
 
+    async def get_credentials_async(self) -> tuple[str, str]:
+        cached = self.get_cached_credentials()
+        if cached is not None:
+            return cached
+        async with self._get_async_lock():
+            cached = self.get_cached_credentials()
+            if cached is not None:
+                return cached
+            return await asyncio.to_thread(self.get_credentials)
+
     def refresh_if_invalid(
         self, failed_username: str, failed_password: str
     ) -> tuple[str, str] | None:
@@ -179,19 +214,35 @@ class VaultDatabaseLease:
                 return None
             return self._creds.username, self._creds.password
 
-    async def revoke(self) -> None:
+    async def refresh_if_invalid_async(
+        self, failed_username: str, failed_password: str
+    ) -> tuple[str, str] | None:
+        async with self._get_async_lock():
+            return await asyncio.to_thread(
+                self.refresh_if_invalid, failed_username, failed_password
+            )
+
+    def revoke_sync(self) -> None:
         with self._lock:
             now = time.monotonic()
             lease_ids = [lid for lid, exp in self._prior_leases if exp > now]
-            if isinstance(self._creds, DatabaseCredentials):
+            if (
+                isinstance(self._creds, DatabaseCredentials)
+                and self._expires_at > now
+            ):
                 lease_ids.append(self._creds.lease_id)
             self._prior_leases.clear()
+            self._expires_at = 0.0
+            self._rotate_at = 0.0
         for lease_id in lease_ids:
             try:
-                await asyncio.to_thread(VaultHandler.revoke_lease, lease_id)
+                VaultHandler.revoke_lease(lease_id)
             except Exception:
                 logger.warning(
                     "Vault lease revocation failed for role %s",
                     self.role,
                     exc_info=True,
                 )
+
+    async def revoke(self) -> None:
+        await asyncio.to_thread(self.revoke_sync)

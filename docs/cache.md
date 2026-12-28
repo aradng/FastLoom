@@ -4,8 +4,8 @@ Fastloom uses Redis for two distinct purposes: a per-tenant settings cache (and 
 
 **Symbols at a glance**
 
-- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, `sync_redis`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence).
-- `fastloom.cache.lifehooks.RedisHandler` — singleton holding sync + async (decoded and raw-bytes) `Redis` clients, plus a `cache_backend` (see [HTTP response caching](#http-response-caching)).
+- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, `sync_redis`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence), `REDIS_HEALTH_CHECK_INTERVAL` (default `30`s), `REDIS_VAULT_ROLE` (None), `REDIS_VAULT_STATIC` (False), `REDIS_VAULT_MOUNT` (None) — see [vault.md](vault.md) for rotatable Vault Redis credentials.
+- `fastloom.cache.lifehooks.RedisHandler` — singleton holding sync + async (decoded and raw-bytes) `Redis` clients, `cache_backend` (see [HTTP response caching](#http-response-caching)), and `close()` / `close_sync()` / `is_initialized()` / `ensure_initialized()` lifecycle helpers.
 - `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `http-cache` extra).
 - `fastloom.cache.base.BaseCache` — `redis-om` `JsonModel` base.
 - `fastloom.cache.base.BaseTenantSettingCache` — settings cache row (`id` primary key).
@@ -105,7 +105,7 @@ The launcher's lifespan runs `await aredis_om.Migrator().run()` when `cache_enab
 
 ## HTTP response caching
 
-Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured. `fastapi-redis-sdk` ships in the `http-cache` extra — install `fastloom[redis,http-cache]` alongside `class Settings(..., RedisSettings, ...)`, and the launcher wires it automatically. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
+Fastloom wires the official [`fastapi-redis-sdk`](https://github.com/redis/fastapi-redis-sdk) into the launcher for route-level GET caching (`ETag`/`304`, `X-Redis-Cache`) with DI-based invalidation (`cache()`, `cache_evict()`, `cache_put()`). Fastloom doesn't reimplement that machinery — it only wires the SDK's connection pool onto the `REDIS_URL` you already configured (or shares `RedisHandler.redis_bytes.connection_pool` when `REDIS_VAULT_ROLE` is set — see [vault.md](vault.md)). `fastapi-redis-sdk` ships in the `http-cache` extra — install `fastloom[redis,http-cache]` alongside `class Settings(..., RedisSettings, ...)`, and the launcher wires it automatically. Actual caching stays opt-in per route via `Depends(cache(...))`; there's no separate service-level toggle.
 
 The launcher points the SDK's own key prefix at `Configs[ProjectSettings].general.PROJECT_NAME` (instead of its default `redis:fastapi`), so cache keys are namespaced per service — required since multiple fastloom services typically share one Redis instance.
 
@@ -170,10 +170,11 @@ Use it for: lifespan-startup one-off setup, leader-elected scheduled jobs, cache
 
 ## Healthcheck
 
-`cache_healthcheck=True` on `App` adds `get_healthcheck(REDIS_URL)` to the chain. The handler builds a fresh `Redis.from_url(...)` and `ping()`s — failure raises `RedisConnectionError`, which the `/healthcheck` endpoint converts to 503.
+`cache_healthcheck=True` on `App` adds `get_healthcheck(REDIS_URL)` to the chain. When `RedisHandler` is initialized, the handler pings `RedisHandler.redis` (with a 2s timeout) so Vault-authenticated pools work without credentials in `REDIS_URL`; otherwise it builds a fresh `Redis.from_url(...)` and `ping()`s. Failure raises `RedisConnectionError`, which the `/healthcheck` endpoint converts to 503.
 
 ## Related
 
+- [Vault](vault.md) — zero-downtime dynamic & static Redis credential rotation.
 - [Tenant](tenant.md) — resolution order (cache → Mongo → YAML).
 - [Healthcheck](healthcheck.md) — the registration chain.
 - [Settings](settings.md) — adding `RedisSettings`.

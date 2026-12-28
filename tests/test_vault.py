@@ -7,10 +7,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from hvac.exceptions import Forbidden, InvalidRequest
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.util import greenlet_spawn
 
-from fastloom.db.sql.manager import PGManager
+from fastloom.db.sql.manager import PGManager, SQLAlchemyManager
 from fastloom.db.sql.settings import PostgresSettings
 from fastloom.settings.general import BaseGeneralSettings
 from fastloom.tenant.settings import Configs
@@ -168,12 +168,31 @@ def test_postgres_and_db_cred_schemas() -> None:
             POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
             POSTGRES_VAULT_ROLE="",
         )
+    with pytest.raises(ValidationError):
+        PostgresSettings(
+            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
+            POSTGRES_VAULT_MOUNT="db-pg",
+        )
+    with pytest.raises(ValidationError):
+        PostgresSettings(
+            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
+            POSTGRES_VAULT_ROLE="pg-role",
+            POSTGRES_VAULT_MOUNT="../sys",
+        )
+    with pytest.raises(ValidationError):
+        PostgresSettings(
+            POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
+            POSTGRES_VAULT_ROLE="   ",
+        )
     valid = PostgresSettings(
         POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
-        POSTGRES_VAULT_ROLE="pg-static",
+        POSTGRES_VAULT_ROLE=" pg-static ",
         POSTGRES_VAULT_STATIC=True,
+        POSTGRES_VAULT_MOUNT="/db-pg/",
     )
+    assert valid.POSTGRES_VAULT_ROLE == "pg-static"
     assert valid.POSTGRES_VAULT_STATIC is True
+    assert valid.POSTGRES_VAULT_MOUNT == "db-pg"
 
     dyn = DatabaseCredentials.model_validate(
         {
@@ -1128,3 +1147,210 @@ async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
                     {},
                 )
             assert client.secrets.database.generate_credentials.call_count == 2
+
+
+async def test_sqlalchemy_manager_attach_vault_lease(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _CustomSQLSettings(BaseModel):
+        DSN: str
+        ROLE: str
+        STATIC: bool = False
+        MOUNT: str = "db-custom"
+
+    class _CustomSQLManager(SQLAlchemyManager[_CustomSQLSettings]):
+        def get_engine(self) -> AsyncEngine:
+            engine = create_async_engine(self.settings.DSN)
+            self.attach_vault_lease(
+                engine,
+                self.settings.ROLE,
+                static=self.settings.STATIC,
+                mount_point=self.settings.MOUNT,
+                user_param="username",
+                password_param="secret",
+            )
+            self.engine = engine
+            return engine
+
+    settings = _CustomSQLSettings(
+        DSN="postgresql+asyncpg://localhost:5432/analytics",
+        ROLE="analytics-role",
+    )
+    now = [1000.0]
+    with (
+        _CustomSQLManager.unbound(),
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
+        with pytest.raises(RuntimeError, match="Vault is not enabled"):
+            _CustomSQLManager(settings)
+        assert _CustomSQLManager._self is None
+
+        with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
+            client = mock_cls.return_value
+            client.secrets.database.generate_credentials.side_effect = [
+                {
+                    "data": {"username": "an_u1", "password": "an_p1"},
+                    "lease_id": "an-lease-1",
+                    "lease_duration": 3600,
+                    "renewable": True,
+                },
+                {
+                    "data": {"username": "an_u2", "password": "an_p2"},
+                    "lease_id": "an-lease-2",
+                    "lease_duration": 3600,
+                    "renewable": True,
+                },
+                {
+                    "data": {"username": "an_u3", "password": "an_p3"},
+                    "lease_id": "an-lease-3",
+                    "lease_duration": 3600,
+                    "renewable": True,
+                },
+            ]
+            VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
+
+            with caplog.at_level("WARNING"):
+                async with _CustomSQLManager.lifespan(settings) as mgr:
+                    assert "pool_recycle (-1s) <= 0" in caplog.text
+                    assert (
+                        client.secrets.database.generate_credentials.call_args.kwargs[
+                            "mount_point"
+                        ]
+                        == "db-custom"
+                    )
+                    with pytest.raises(RuntimeError, match="already attached"):
+                        mgr.attach_vault_lease(mgr.engine, "other-role")
+
+                    do_connect_fn = next(
+                        iter(
+                            cast(
+                                Any,
+                                mgr.engine.sync_engine.dialect.dispatch,
+                            ).do_connect
+                        )
+                    )
+                    client.sys.read_lease.side_effect = InvalidRequest(
+                        "invalid lease"
+                    )
+                    cparams: dict[str, str] = {}
+                    fake_conn = object()
+                    with patch.object(
+                        mgr.engine.sync_engine.dialect,
+                        "connect",
+                        side_effect=[RuntimeError("auth failed"), fake_conn],
+                    ):
+                        got = await greenlet_spawn(
+                            do_connect_fn,
+                            mgr.engine.sync_engine.dialect,
+                            MagicMock(),
+                            (),
+                            cparams,
+                        )
+                    assert got is fake_conn
+                    assert cparams == {"username": "an_u2", "secret": "an_p2"}
+
+            assert _CustomSQLManager._self is None
+            client.sys.revoke_lease.assert_called_once_with(
+                lease_id="an-lease-2"
+            )
+
+            client.sys.revoke_lease.reset_mock()
+            with (
+                patch.object(
+                    _CustomSQLManager,
+                    "instrument",
+                    side_effect=RuntimeError("instrument boom"),
+                ),
+                pytest.raises(RuntimeError, match="instrument boom"),
+            ):
+                _CustomSQLManager(settings)
+            assert _CustomSQLManager._self is None
+            client.sys.revoke_lease.assert_called_once_with(
+                lease_id="an-lease-3"
+            )
+
+            client.sys.revoke_lease.reset_mock()
+            client.secrets.database.get_static_credentials.return_value = {
+                "data": {
+                    "username": "pg_st",
+                    "password": "pw",
+                    "rotation_period": 86400,
+                    "ttl": 3600,
+                }
+            }
+            pg_mount = PostgresSettings(
+                POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
+                POSTGRES_VAULT_ROLE="pg-static",
+                POSTGRES_VAULT_STATIC=True,
+                POSTGRES_VAULT_MOUNT="db-pg",
+            )
+            async with PGManager.lifespan(pg_mount):
+                assert (
+                    client.secrets.database.get_static_credentials.call_args.kwargs[
+                        "mount_point"
+                    ]
+                    == "db-pg"
+                )
+            client.sys.revoke_lease.assert_not_called()
+
+
+async def test_vault_database_lease_async_singleflight_and_revoke_sync(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import asyncio
+
+    now = [1000.0]
+    with (
+        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
+        client = mock_cls.return_value
+        client.secrets.database.generate_credentials.side_effect = [
+            {
+                "data": {"username": "u1", "password": "p1"},
+                "lease_id": "l1",
+                "lease_duration": 3600,
+                "renewable": True,
+            },
+            {
+                "data": {"username": "u2", "password": "p2"},
+                "lease_id": "l2",
+                "lease_duration": 3600,
+                "renewable": True,
+            },
+        ]
+        VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
+        lease = VaultDatabaseLease("role-sf")
+
+        now[0] = 3000.0
+        results = await asyncio.gather(
+            *(lease.get_credentials_async() for _ in range(10))
+        )
+        assert results == [("u2", "p2")] * 10
+        assert client.secrets.database.generate_credentials.call_count == 2
+
+        revoked: list[str] = []
+        client.sys.revoke_lease.side_effect = lambda lease_id: revoked.append(
+            lease_id
+        )
+        lease.revoke_sync()
+        assert revoked == ["l1", "l2"]
+        assert lease.get_cached_credentials() is None
+
+        revoked.clear()
+        lease.revoke_sync()
+        assert revoked == []
+
+        client.secrets.database.generate_credentials.side_effect = None
+        client.secrets.database.generate_credentials.return_value = {
+            "data": {"username": "u3", "password": "p3"},
+            "lease_id": "l3",
+            "lease_duration": 3600,
+            "renewable": True,
+        }
+        now[0] = 1000.0
+        lease2 = VaultDatabaseLease("role-err")
+        client.sys.revoke_lease.side_effect = RuntimeError("vault down")
+        with caplog.at_level("WARNING"):
+            lease2.revoke_sync()
+        assert "revocation failed" in caplog.text

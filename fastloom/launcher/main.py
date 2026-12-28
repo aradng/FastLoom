@@ -12,7 +12,9 @@ from granian.constants import Interfaces
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
+from fastloom.cache.base import BaseCache, rewrite_cache_meta
 from fastloom.cache.http import setup_http_cache
+from fastloom.cache.lifehooks import RedisHandler
 from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
 from fastloom.db.sql.lifehooks import pg_lifespan
@@ -51,6 +53,17 @@ logger: Logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    if (
+        isinstance(Configs[RedisSettings].general, RedisSettings)
+        and not RedisHandler.is_initialized()
+    ):
+        handler = RedisHandler.ensure_initialized(
+            Configs[RedisSettings].general
+        )
+        if RedisHandler.is_initialized():
+            rewrite_cache_meta(BaseCache, database=handler.redis)
+            Configs.cache_enabled = handler.enabled
+
     service_app = get_app()
     await service_app.load()
     init_streams(service_app.stream_models)
@@ -60,7 +73,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         await Migrator().run()
 
-    yield
+    try:
+        yield
+    finally:
+        await RedisHandler.close()
 
 
 def _lifespans(service_app: Any) -> list[Any]:
@@ -175,6 +191,7 @@ def app():
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
+    RedisHandler.close_sync()
     Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,

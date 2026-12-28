@@ -1,11 +1,13 @@
 from collections.abc import Mapping
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import parse_qsl
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -27,6 +29,16 @@ def _normalize_vault_path(value: str, field_name: str) -> str:
             "expected clean non-empty path segments"
         )
     return normalized
+
+
+def _validate_vault_mount(value: str) -> str:
+    return _normalize_vault_path(value, "mount")
+
+
+VaultRole = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1)
+]
+VaultMount = Annotated[str, AfterValidator(_validate_vault_mount)]
 
 
 class VaultRef(BaseModel):
