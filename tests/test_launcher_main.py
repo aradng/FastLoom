@@ -1,4 +1,5 @@
 from datetime import date
+from pathlib import Path
 from typing import Annotated
 from unittest.mock import MagicMock, Mock
 
@@ -36,13 +37,21 @@ class _FullLauncherSettings(
 
 
 @pytest.fixture(autouse=True)
-def _clean_singletons():
+def _clean_singletons(monkeypatch: pytest.MonkeyPatch):
+    import os
+    import shutil
+
+    monkeypatch.delenv("FASTLOOM_GRANIAN_PID", raising=False)
+    monkeypatch.delenv("FASTLOOM_RELOAD_DIR", raising=False)
+    monkeypatch.delenv("FASTLOOM_RELOAD_GEN", raising=False)
     with Configs.unbound():
         get_mcp.cache_clear()
         get_mcp_asgi.cache_clear()
         try:
             yield
         finally:
+            if reload_dir := os.environ.get("FASTLOOM_RELOAD_DIR"):
+                shutil.rmtree(reload_dir, ignore_errors=True)
             get_mcp.cache_clear()
             get_mcp_asgi.cache_clear()
 
@@ -136,18 +145,18 @@ def test_app_instruments_and_constructs_subscribers_before_get_app(
     ("env", "host"), [("127.0.0.1", "127.0.0.1"), (None, "0.0.0.0")]
 )
 def test_main_binds_to_the_host_from_the_environment(
-    monkeypatch, env: str | None, host: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: str | None,
+    host: str,
 ):
     if env is None:
         monkeypatch.delenv("APP_HOST", raising=False)
     else:
         monkeypatch.setenv("APP_HOST", env)
-    configs = MagicMock()
-    configs.__getitem__.return_value.general = LauncherSettings()
+    (tmp_path / "tenants.yaml").write_text("default: {}\n")
+    monkeypatch.chdir(tmp_path)
     granian_cls = MagicMock()
-    monkeypatch.setattr(launcher_main, "Configs", configs)
-    monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
-    monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())
     monkeypatch.setattr(launcher_main, "Granian", granian_cls)
 
     launcher_main.main()

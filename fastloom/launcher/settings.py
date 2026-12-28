@@ -16,3 +16,6 @@ class LauncherSettings(BaseModel):
     BACKPRESSURE: int | None = Field(default=None, ge=1)
     ACCESS_LOG: bool = False
     RESPAWN_FAILED_WORKERS: bool = False
+    RESPAWN_INTERVAL: float = Field(default=3.5, ge=0)
+    WORKERS_LIFETIME: int | None = Field(default=None, ge=60)
+    WORKERS_KILL_TIMEOUT: int | None = Field(default=None, ge=1)

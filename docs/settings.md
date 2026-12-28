@@ -179,7 +179,7 @@ When the `Configs` singleton is wired, the launcher mounts these routes bare (un
 - `GET /tenant_schema` — JSON Schema for `TenantSettings`.
 - `GET /tenant_settings?tenant=<name>` — current resolved settings for that tenant.
 - `POST /tenant_settings?tenant=<name>` — persist a partial update (merged on top of the existing document; cache is invalidated).
-- `GET /reload` — touches a service file and (when not in `DEBUG`) sends `SIGHUP` to the parent process to trigger reload.
+- `GET /reload` — triggers a deduped graceful Granian worker reload via `SIGHUP` (see [launcher.md#reload_app](launcher.md#reload_app)).
 
 These routes are mounted bare on `/` by default so the edge gateway cannot reach them. When `LauncherSettings.SETTINGS_PUBLIC=True`, they are also mounted under `API_PREFIX`. In production, leave `SETTINGS_PUBLIC` off and front the bare routes with an auth gateway.
 
