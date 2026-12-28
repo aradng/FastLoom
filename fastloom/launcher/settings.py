@@ -25,7 +25,7 @@ class LauncherSettings(BaseModel):
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False
     HTTP_MODE: HTTPModes = HTTPModes.auto
-    BACKLOG: int | None = Field(default=None, ge=128)
+    BACKLOG: int = Field(default=1024, ge=128)
     BACKPRESSURE: int | None = Field(default=None, ge=1)
-    ACCESS_LOG: bool | None = None
-    RESPAWN_FAILED_WORKERS: bool | None = None
+    ACCESS_LOG: bool = False
+    RESPAWN_FAILED_WORKERS: bool = False

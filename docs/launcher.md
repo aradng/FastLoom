@@ -97,14 +97,14 @@ It accepts both FastAPI-style lifespans (yield `None`) and FastMCP-style (yield 
 class LauncherSettings(BaseModel):
     APP_HOST: EnvBackend[str] = EnvDefault("0.0.0.0")
     APP_PORT: int = 8000
-    DEBUG: bool = True             # enables ASGI server live reload
+    DEBUG: bool = True             # enables live reload
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False  # when True, /tenant_* is reachable through API_PREFIX too
     HTTP_MODE: HTTPModes = HTTPModes.auto
-    BACKLOG: int | None = None                 # None -> ASGI server default
-    BACKPRESSURE: int | None = None            # None -> ASGI server default
-    ACCESS_LOG: bool | None = None             # None -> ASGI server default
-    RESPAWN_FAILED_WORKERS: bool | None = None # None -> ASGI server default
+    BACKLOG: int = 1024
+    BACKPRESSURE: int | None = None  # None -> server default (backlog // workers)
+    ACCESS_LOG: bool = False
+    RESPAWN_FAILED_WORKERS: bool = False
 ```
 
 `APP_HOST` reads the environment variable of the same name when it is set (the `EnvBackend` idiom from [settings.md](settings.md)), so a container can rebind without touching `tenants.yaml`.

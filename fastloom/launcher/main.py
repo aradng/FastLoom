@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from logging import Logger
-from typing import Any, TypedDict
+from typing import Any
 
 from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
@@ -159,28 +159,9 @@ def app():
     return app
 
 
-class _GranianOverrides(TypedDict, total=False):
-    backlog: int
-    backpressure: int
-    log_access: bool
-    respawn_failed_workers: bool
-
-
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
-    overrides: _GranianOverrides = {}
-    if launcher_settings.BACKLOG is not None:
-        overrides["backlog"] = launcher_settings.BACKLOG
-    if launcher_settings.BACKPRESSURE is not None:
-        overrides["backpressure"] = launcher_settings.BACKPRESSURE
-    if launcher_settings.ACCESS_LOG is not None:
-        overrides["log_access"] = launcher_settings.ACCESS_LOG
-    if launcher_settings.RESPAWN_FAILED_WORKERS is not None:
-        overrides["respawn_failed_workers"] = (
-            launcher_settings.RESPAWN_FAILED_WORKERS
-            and not launcher_settings.DEBUG
-        )
     Granian(
         target=f"{__name__}:app",
         address=launcher_settings.APP_HOST,
@@ -189,7 +170,13 @@ def main():
         workers=launcher_settings.WORKERS,
         loop=Loops.auto if sys.platform == "win32" else Loops.uvloop,
         http=launcher_settings.HTTP_MODE,
+        backlog=launcher_settings.BACKLOG,
+        backpressure=launcher_settings.BACKPRESSURE,
+        log_access=launcher_settings.ACCESS_LOG,
+        respawn_failed_workers=(
+            launcher_settings.RESPAWN_FAILED_WORKERS
+            and not launcher_settings.DEBUG
+        ),
         reload=launcher_settings.DEBUG,
         factory=True,
-        **overrides,
     ).serve()
