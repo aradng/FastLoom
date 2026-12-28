@@ -144,17 +144,27 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
 
             @event.listens_for(engine.sync_engine, "do_connect")
             def _inject_vault_creds(
-                _dialect: Dialect,
+                dialect: Dialect,
                 _conn_rec: ConnectionPoolEntry,
-                _cargs: Sequence[Any],  # NOTE: DBAPI positional args
+                cargs: Sequence[Any],  # NOTE: DBAPI positional args
                 cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
-            ) -> None:
+            ) -> Any:
                 creds = lease.get_cached_credentials()
                 if creds is None:
                     creds = await_only(
                         asyncio.to_thread(lease.get_credentials)
                     )
                 cparams["user"], cparams["password"] = creds
+                try:
+                    return dialect.connect(*cargs, **cparams)
+                except Exception:
+                    refreshed = await_only(
+                        asyncio.to_thread(lease.refresh_if_invalid, *creds)
+                    )
+                    if refreshed is None:
+                        raise
+                    cparams["user"], cparams["password"] = refreshed
+                    return dialect.connect(*cargs, **cparams)
 
         self._vault_lease = lease
         self.engine = engine

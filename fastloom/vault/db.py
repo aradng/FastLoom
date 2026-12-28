@@ -30,6 +30,7 @@ class VaultDatabaseLease:
         self._lock = threading.Lock()
         self._expires_at = 0.0
         self._rotate_at = 0.0
+        self._auth_retry_after = 0.0
         self._prior_leases: list[tuple[str, float]] = []
         self._creds: DatabaseCredentials | StaticDatabaseCredentials
         if static:
@@ -45,12 +46,14 @@ class VaultDatabaseLease:
                 )
             )
 
-    def _record_dynamic(self, creds: DatabaseCredentials) -> None:
+    def _record_dynamic(
+        self, creds: DatabaseCredentials, *, keep_prior: bool = True
+    ) -> None:
         now = time.monotonic()
         if hasattr(self, "_creds") and isinstance(
             self._creds, DatabaseCredentials
         ):
-            if self._expires_at > now:
+            if keep_prior and self._expires_at > now:
                 self._prior_leases.append(
                     (self._creds.lease_id, self._expires_at)
                 )
@@ -127,6 +130,53 @@ class VaultDatabaseLease:
                     )
                 else:
                     raise
+            return self._creds.username, self._creds.password
+
+    def refresh_if_invalid(
+        self, failed_username: str, failed_password: str
+    ) -> tuple[str, str] | None:
+        with self._lock:
+            if (
+                self._creds.username != failed_username
+                or self._creds.password != failed_password
+            ):
+                return self._creds.username, self._creds.password
+            now = time.monotonic()
+            if now < self._auth_retry_after:
+                return None
+            self._auth_retry_after = (
+                now + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF
+            )
+            try:
+                if self.static:
+                    self._record_static(
+                        VaultHandler.get_static_database_credentials(
+                            self.role, mount_point=self.mount_point
+                        )
+                    )
+                else:
+                    if isinstance(
+                        self._creds, DatabaseCredentials
+                    ) and VaultHandler.is_lease_valid(self._creds.lease_id):
+                        return None
+                    self._record_dynamic(
+                        VaultHandler.get_database_credentials(
+                            self.role, mount_point=self.mount_point
+                        ),
+                        keep_prior=False,
+                    )
+            except Exception:
+                logger.warning(
+                    "Vault credential verification/refresh failed for role %s",
+                    self.role,
+                    exc_info=True,
+                )
+                return None
+            if (
+                self._creds.username == failed_username
+                and self._creds.password == failed_password
+            ):
+                return None
             return self._creds.username, self._creds.password
 
     async def revoke(self) -> None:
