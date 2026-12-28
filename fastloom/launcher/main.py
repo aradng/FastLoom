@@ -17,7 +17,9 @@ from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
 from fastloom.db.sql.lifehooks import pg_lifespan
 from fastloom.db.sql.settings import PostgresSettings
-from fastloom.extras import POSTGRES_INSTALLED
+from fastloom.extras import POSTGRES_INSTALLED, UNLEASH_INSTALLED
+from fastloom.flags.lifehooks import UnleashHandler
+from fastloom.flags.settings import UnleashSettings
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -33,7 +35,7 @@ from fastloom.mcp.lifehooks import get_mcp_asgi, mcp_lifespan
 from fastloom.mcp.settings import MCPSettings
 from fastloom.monitoring import InitMonitoring
 from fastloom.observability.settings import ObservabilitySettings
-from fastloom.settings.base import FastAPISettings
+from fastloom.settings.base import FastAPISettings, ProjectSettings
 from fastloom.signals.kafka.depends import KafkaSubscriber
 from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
 from fastloom.signals.lifehooks import init_streams
@@ -53,12 +55,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await service_app.load()
     init_streams(service_app.stream_models)
 
+    unleash_ready = False
+    if UNLEASH_INSTALLED and isinstance(
+        Configs[UnleashSettings].general, UnleashSettings
+    ):
+        project_name = (
+            Configs[ProjectSettings].general.PROJECT_NAME
+            if isinstance(Configs[ProjectSettings].general, ProjectSettings)
+            else None
+        )
+        UnleashHandler(Configs[UnleashSettings].general, app_name=project_name)
+        unleash_ready = True
+
     if Configs.cache_enabled:
         from aredis_om import Migrator
 
         await Migrator().run()
 
-    yield
+    try:
+        yield
+    finally:
+        if unleash_ready:
+            UnleashHandler.close()
 
 
 def _lifespans(service_app: Any) -> list[Any]:

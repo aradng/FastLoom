@@ -23,3 +23,4 @@ OTEL_SQLALCHEMY_INSTALLED = is_installed(
     "opentelemetry.instrumentation.sqlalchemy"
 )
 HVAC_INSTALLED = is_installed("hvac")
+UNLEASH_INSTALLED = is_installed("UnleashClient")

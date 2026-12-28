@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from fastloom.auth import Claims
+from fastloom.extras import UNLEASH_INSTALLED
+from fastloom.flags.settings import UnleashMode, UnleashSettings
+from fastloom.meta import BoundSingleton
+from fastloom.tenant import Tenant
+
+if TYPE_CHECKING or UNLEASH_INSTALLED:
+    from UnleashClient import UnleashClient
+    from UnleashClient.config import (
+        MetricsOptions,
+        PollingOptions,
+        StreamingOptions,
+    )
+
+
+class UnleashHandler(BoundSingleton):
+    enabled: bool = False
+    client: UnleashClient
+
+    def __init__(
+        self,
+        settings: UnleashSettings,
+        *,
+        app_name: str | None = None,
+    ) -> None:
+        super().__init__()
+        self.enabled = False
+        if not UNLEASH_INSTALLED or not settings.UNLEASH_ENABLED:
+            return
+        mode = (
+            StreamingOptions()
+            if settings.UNLEASH_MODE == UnleashMode.STREAMING
+            else PollingOptions(
+                interval=settings.UNLEASH_REFRESH_INTERVAL,
+                project_name=settings.UNLEASH_PROJECT_NAME,
+            )
+        )
+        self.client = UnleashClient(
+            url=str(settings.UNLEASH_URL),
+            app_name=settings.UNLEASH_APP_NAME or app_name or "fastloom",
+            api_key=settings.UNLEASH_API_TOKEN or None,
+            mode=mode,
+            metrics=MetricsOptions(
+                interval=settings.UNLEASH_METRICS_INTERVAL,
+                disabled=settings.UNLEASH_METRICS_DISABLED,
+            ),
+        )
+        self.client.initialize_client()
+        self.enabled = True
+
+    @classmethod
+    def _build_context(
+        cls, extra: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        ctx: dict[str, Any] = {}
+        properties: dict[str, Any] = {}
+        if (claims := Claims.get(None)) is not None:
+            ctx["userId"] = str(claims.id)
+            properties["email"] = claims.email
+            if claims.roles:
+                properties["roles"] = ",".join(claims.roles)
+            if claims.organization is not None:
+                properties["organization"] = str(claims.organization.id)
+        if (tenant := Tenant.get(None)) is not None:
+            properties["tenant"] = tenant
+        if extra is not None:
+            for key, value in extra.items():
+                if key == "properties" and isinstance(value, Mapping):
+                    properties.update(value)
+                else:
+                    ctx[key] = value
+        if properties:
+            ctx["properties"] = properties
+        return ctx
+
+    @classmethod
+    def is_enabled(
+        cls,
+        feature: str,
+        *,
+        context: Mapping[str, Any] | None = None,
+        default: bool = False,
+    ) -> bool:
+        if cls._self is None or not cls.enabled:
+            return default
+        return cls.client.is_enabled(
+            feature,
+            cls._build_context(context),
+            fallback_function=lambda _name, _ctx: default,
+        )
+
+    @classmethod
+    def get_variant(
+        cls,
+        feature: str,
+        *,
+        context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if cls._self is None or not cls.enabled:
+            return {"name": "disabled", "enabled": False}
+        return cls.client.get_variant(feature, cls._build_context(context))
+
+    @classmethod
+    def close(cls) -> None:
+        if cls._self is not None and cls.enabled:
+            cls.client.destroy()
+            cls.unbind()
