@@ -1,5 +1,4 @@
-from typing import Literal
-
+from granian.constants import HTTPModes
 from pydantic import BaseModel, Field
 
 from fastloom.settings.utils import EnvBackend, EnvDefault
@@ -11,8 +10,8 @@ class LauncherSettings(BaseModel):
     DEBUG: bool = True
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False
-    HTTP_MODE: Literal["auto", "1", "2"] = "1"
-    BACKLOG: int = Field(default=4096, ge=128)
-    BACKPRESSURE: int = Field(default=2048, ge=1)
-    ACCESS_LOG: bool = True
-    RESPAWN_FAILED_WORKERS: bool = True
+    HTTP_MODE: HTTPModes = HTTPModes.auto
+    BACKLOG: int | None = Field(default=None, ge=128)
+    BACKPRESSURE: int | None = Field(default=None, ge=1)
+    ACCESS_LOG: bool | None = None
+    RESPAWN_FAILED_WORKERS: bool | None = None
