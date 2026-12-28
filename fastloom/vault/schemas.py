@@ -1,4 +1,36 @@
-from pydantic import BaseModel
+from typing import Annotated, Self
+
+from pydantic import AnyUrl, BaseModel, Field, TypeAdapter, UrlConstraints
+
+VaultUrl = Annotated[
+    AnyUrl, UrlConstraints(allowed_schemes=["vault"], host_required=True)
+]
+_VAULT_URL_ADAPTER = TypeAdapter(VaultUrl)
+
+
+class VaultRef(BaseModel):
+    path: str
+    key: str
+    mount: str | None = None
+    version: int | None = Field(default=None, ge=1)
+
+    @classmethod
+    def parse(cls, raw: str) -> Self:
+        url = _VAULT_URL_ADAPTER.validate_python(raw)
+        if not url.fragment:
+            raise ValueError(
+                f"Invalid Vault reference {raw!r}; "
+                "expected vault://<path>#<key>"
+            )
+        params = dict(url.query_params())
+        return cls.model_validate(
+            {
+                "path": f"{url.host}{url.path or ''}".strip("/"),
+                "key": url.fragment,
+                "mount": params.get("mount"),
+                "version": params.get("version"),
+            }
+        )
 
 
 class DatabaseCredentials(BaseModel):

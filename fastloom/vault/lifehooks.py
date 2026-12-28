@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlsplit
 
 from fastloom.extras import HVAC_INSTALLED
 from fastloom.meta import BoundSingleton
 from fastloom.vault.schemas import (
     DatabaseCredentials,
     StaticDatabaseCredentials,
+    VaultRef,
 )
 from fastloom.vault.settings import VaultSettings
 
@@ -183,28 +183,19 @@ class VaultHandler(BoundSingleton):
 
 
 def _resolve_vault_uri(raw: str) -> Any:
-    parsed = urlsplit(raw)
-    secret_path = f"{parsed.netloc}{parsed.path}".strip("/")
-    secret_key = parsed.fragment
-    if not secret_path or not secret_key:
-        raise ValueError(
-            f"Invalid Vault reference {raw!r}; expected vault://<path>#<key>"
-        )
+    ref = VaultRef.parse(raw)
     if not VaultHandler.enabled:
         raise RuntimeError(
             f"Cannot resolve {raw!r}: Vault is not configured (set VAULT_ADDR)"
         )
-    params = parse_qs(parsed.query)
-    mount = params["mount"][0] if "mount" in params else None
-    version = int(params["version"][0]) if "version" in params else None
     data = VaultHandler.read_secret_cached(
-        secret_path, mount_point=mount, version=version
+        ref.path, mount_point=ref.mount, version=ref.version
     )
-    if secret_key not in data:
+    if ref.key not in data:
         raise KeyError(
-            f"Key {secret_key!r} not found in Vault secret {secret_path!r}"
+            f"Key {ref.key!r} not found in Vault secret {ref.path!r}"
         )
-    return data[secret_key]
+    return data[ref.key]
 
 
 def resolve_vault_refs(value: Any) -> Any:
