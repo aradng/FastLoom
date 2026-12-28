@@ -111,6 +111,33 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
             yield session
 
 
+_PG_AUTH_SQLSTATES = frozenset({"28P01", "28000"})
+
+
+def _is_pg_auth_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        cur = stack.pop()
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        code = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if code in _PG_AUTH_SQLSTATES:
+            return True
+        msg = str(cur).lower()
+        if "password authentication failed" in msg or (
+            type(cur).__name__ == "ProtocolViolationError"
+            and "authentication failed" in msg
+        ):
+            return True
+        for attr in ("orig", "__cause__", "__context__"):
+            nxt = getattr(cur, attr, None)
+            if isinstance(nxt, BaseException):
+                stack.append(nxt)
+    return False
+
+
 class PGManager(SQLAlchemyManager[PostgresSettings]):
     _vault_lease: VaultDatabaseLease | None = None
 
@@ -144,17 +171,31 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
 
             @event.listens_for(engine.sync_engine, "do_connect")
             def _inject_vault_creds(
-                _dialect: Dialect,
+                dialect: Dialect,
                 _conn_rec: ConnectionPoolEntry,
-                _cargs: Sequence[Any],  # NOTE: DBAPI positional args
+                cargs: Sequence[Any],  # NOTE: DBAPI positional args
                 cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
-            ) -> None:
+            ) -> Any:
                 creds = lease.get_cached_credentials()
                 if creds is None:
                     creds = await_only(
                         asyncio.to_thread(lease.get_credentials)
                     )
                 cparams["user"], cparams["password"] = creds
+                try:
+                    return dialect.connect(*cargs, **cparams)
+                except Exception as exc:
+                    if not _is_pg_auth_error(exc):
+                        raise
+                    refreshed = await_only(
+                        asyncio.to_thread(
+                            lease.refresh_after_auth_failure, *creds
+                        )
+                    )
+                    if refreshed is None:
+                        raise
+                    cparams["user"], cparams["password"] = refreshed
+                    return dialect.connect(*cargs, **cparams)
 
         self._vault_lease = lease
         self.engine = engine

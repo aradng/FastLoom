@@ -778,14 +778,28 @@ async def test_pg_manager_plain_static_and_fail_fast() -> None:
         )
         async with PGManager.lifespan(static_settings) as mgr:
             cparams: dict[str, str] = {}
-            await greenlet_spawn(
-                cast(Any, mgr.engine.sync_engine.dialect.dispatch).do_connect,
+            fake_conn = object()
+            with patch.object(
                 mgr.engine.sync_engine.dialect,
-                MagicMock(),
-                (),
-                cparams,
-            )
+                "connect",
+                return_value=fake_conn,
+            ) as mock_connect:
+                conn = await greenlet_spawn(
+                    next(
+                        iter(
+                            cast(
+                                Any, mgr.engine.sync_engine.dialect.dispatch
+                            ).do_connect
+                        )
+                    ),
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    cparams,
+                )
+            assert conn is fake_conn
             assert cparams == {"user": "st_u", "password": "st_p"}
+            mock_connect.assert_called_once_with(user="st_u", password="st_p")
         client.sys.revoke_lease.assert_not_called()
 
 
@@ -838,29 +852,34 @@ async def test_pg_manager_lifespan_teardown_and_dispose_error() -> None:
         with patch.object(AsyncEngine, "dispose", tracked_dispose):
             async with PGManager.lifespan(settings) as mgr:
                 cparams: dict[str, str] = {}
-                await greenlet_spawn(
-                    cast(
-                        Any, mgr.engine.sync_engine.dialect.dispatch
-                    ).do_connect,
+                with patch.object(
                     mgr.engine.sync_engine.dialect,
-                    MagicMock(),
-                    (),
-                    cparams,
-                )
-                assert cparams == {"user": "dyn_u1", "password": "dyn_p1"}
+                    "connect",
+                    return_value=object(),
+                ):
+                    await greenlet_spawn(
+                        cast(
+                            Any, mgr.engine.sync_engine.dialect.dispatch
+                        ).do_connect,
+                        mgr.engine.sync_engine.dialect,
+                        MagicMock(),
+                        (),
+                        cparams,
+                    )
+                    assert cparams == {"user": "dyn_u1", "password": "dyn_p1"}
 
-                now[0] = 5000.0
-                cparams2: dict[str, str] = {}
-                await greenlet_spawn(
-                    cast(
-                        Any, mgr.engine.sync_engine.dialect.dispatch
-                    ).do_connect,
-                    mgr.engine.sync_engine.dialect,
-                    MagicMock(),
-                    (),
-                    cparams2,
-                )
-                assert cparams2 == {"user": "dyn_u2", "password": "dyn_p2"}
+                    now[0] = 5000.0
+                    cparams2: dict[str, str] = {}
+                    await greenlet_spawn(
+                        cast(
+                            Any, mgr.engine.sync_engine.dialect.dispatch
+                        ).do_connect,
+                        mgr.engine.sync_engine.dialect,
+                        MagicMock(),
+                        (),
+                        cparams2,
+                    )
+                    assert cparams2 == {"user": "dyn_u2", "password": "dyn_p2"}
 
         assert PGManager._self is None
         assert events == [
@@ -886,3 +905,242 @@ async def test_pg_manager_lifespan_teardown_and_dispose_error() -> None:
                 pass
         assert PGManager._self is None
         assert events == ["dispose:fail", "revoke:lease-3"]
+
+
+async def test_vault_database_lease_refresh_after_auth_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = [1000.0]
+    with (
+        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
+        client = mock_cls.return_value
+        client.secrets.database.generate_credentials.side_effect = [
+            {
+                "data": {"username": "u1", "password": "p1"},
+                "lease_id": "l1",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+            {
+                "data": {"username": "u2", "password": "p2"},
+                "lease_id": "l2",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+            RuntimeError("vault unreachable"),
+            {
+                "data": {"username": "u3", "password": "p3"},
+                "lease_id": "l3",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+        ]
+        VaultHandler(
+            VaultSettings(
+                VAULT_ADDR="http://vault-proxy:8200",
+                VAULT_DB_FAILURE_BACKOFF=30.0,
+            )
+        )
+        lease = VaultDatabaseLease("pg-role")
+
+        assert lease.refresh_after_auth_failure("u1", "p1") == ("u2", "p2")
+        # Stale (u1, p1) caller reuses already-rotated (u2, p2) via CAS
+        assert lease.refresh_after_auth_failure("u1", "p1") == ("u2", "p2")
+        assert client.secrets.database.generate_credentials.call_count == 2
+
+        # Repeated failure on (u2, p2) inside cooldown does not hammer Vault
+        now[0] = 1010.0
+        assert lease.refresh_after_auth_failure("u2", "p2") is None
+        assert client.secrets.database.generate_credentials.call_count == 2
+
+        # After cooldown, Vault error logs warning and returns None
+        now[0] = 1031.0
+        with caplog.at_level("WARNING"):
+            assert lease.refresh_after_auth_failure("u2", "p2") is None
+        assert "auth failure failed" in caplog.text
+
+        # Next cooldown refreshes; revoked l1 was dropped from _prior_leases
+        now[0] = 1062.0
+        assert lease.refresh_after_auth_failure("u2", "p2") == ("u3", "p3")
+        revoked: list[str] = []
+        client.sys.revoke_lease.side_effect = lambda lease_id: revoked.append(
+            lease_id
+        )
+        await lease.revoke()
+        assert revoked == ["l3"]
+
+
+def test_vault_database_lease_static_auth_failure_skips_unchanged() -> None:
+    now = [1000.0]
+    with (
+        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
+        client = mock_cls.return_value
+        client.secrets.database.get_static_credentials.side_effect = [
+            {
+                "data": {
+                    "username": "su",
+                    "password": "sp1",
+                    "rotation_period": 86400,
+                    "ttl": 3600,
+                }
+            },
+            {
+                "data": {
+                    "username": "su",
+                    "password": "sp1",
+                    "rotation_period": 86400,
+                    "ttl": 3500,
+                }
+            },
+            {
+                "data": {
+                    "username": "su",
+                    "password": "sp2",
+                    "rotation_period": 86400,
+                    "ttl": 86400,
+                }
+            },
+        ]
+        VaultHandler(
+            VaultSettings(
+                VAULT_ADDR="http://vault-proxy:8200",
+                VAULT_DB_FAILURE_BACKOFF=10.0,
+            )
+        )
+        lease = VaultDatabaseLease("pg-static", static=True)
+        assert lease.refresh_after_auth_failure("su", "sp1") is None
+        now[0] = 1011.0
+        assert lease.refresh_after_auth_failure("su", "sp1") == ("su", "sp2")
+
+
+async def test_pg_manager_retries_once_on_auth_failure() -> None:
+    class ProtocolViolationError(Exception):
+        pass
+
+    class InvalidPasswordError(Exception):
+        sqlstate = "28P01"
+
+    settings = PostgresSettings(
+        POSTGRES_DSN="postgresql+asyncpg://localhost:5432/app",
+        POSTGRES_VAULT_ROLE="pg-role",
+    )
+    now = [1000.0]
+    with (
+        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
+        client = mock_cls.return_value
+        client.secrets.database.generate_credentials.side_effect = [
+            {
+                "data": {"username": "u1", "password": "p1"},
+                "lease_id": "l1",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+            {
+                "data": {"username": "u2", "password": "p2"},
+                "lease_id": "l2",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+            {
+                "data": {"username": "u3", "password": "p3"},
+                "lease_id": "l3",
+                "lease_duration": 7200,
+                "renewable": True,
+            },
+        ]
+        VaultHandler(
+            VaultSettings(
+                VAULT_ADDR="http://vault-proxy:8200",
+                VAULT_DB_FAILURE_BACKOFF=30.0,
+            )
+        )
+        async with PGManager.lifespan(settings) as mgr:
+            do_connect_fn = next(
+                iter(
+                    cast(
+                        Any, mgr.engine.sync_engine.dialect.dispatch
+                    ).do_connect
+                )
+            )
+            live_conn = object()
+            # 1) PgBouncer SASL auth failure -> rotates u1 -> u2 and retries
+            with patch.object(
+                mgr.engine.sync_engine.dialect,
+                "connect",
+                side_effect=[
+                    ProtocolViolationError("SASL authentication failed"),
+                    live_conn,
+                ],
+            ) as mock_connect:
+                cparams: dict[str, str] = {}
+                got = await greenlet_spawn(
+                    do_connect_fn,
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    cparams,
+                )
+            assert got is live_conn
+            assert cparams == {"user": "u2", "password": "p2"}
+            assert mock_connect.call_count == 2
+
+            # 2) Non-auth error -> re-raises immediately, does not touch Vault
+            with (
+                patch.object(
+                    mgr.engine.sync_engine.dialect,
+                    "connect",
+                    side_effect=TimeoutError("network timeout"),
+                ),
+                pytest.raises(TimeoutError, match="network timeout"),
+            ):
+                await greenlet_spawn(
+                    do_connect_fn,
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    {},
+                )
+            assert client.secrets.database.generate_credentials.call_count == 2
+
+            # 3) Direct PG SQLSTATE 28P01 after cooldown -> rotates u2 -> u3
+            now[0] = 1031.0
+            live_conn_2 = object()
+            with patch.object(
+                mgr.engine.sync_engine.dialect,
+                "connect",
+                side_effect=[InvalidPasswordError("bad pw"), live_conn_2],
+            ):
+                cparams2: dict[str, str] = {}
+                got2 = await greenlet_spawn(
+                    do_connect_fn,
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    cparams2,
+                )
+            assert got2 is live_conn_2
+            assert cparams2 == {"user": "u3", "password": "p3"}
+
+            # 4) Auth error inside cooldown -> re-raises without hitting Vault
+            with (
+                patch.object(
+                    mgr.engine.sync_engine.dialect,
+                    "connect",
+                    side_effect=InvalidPasswordError("still broken"),
+                ),
+                pytest.raises(InvalidPasswordError, match="still broken"),
+            ):
+                await greenlet_spawn(
+                    do_connect_fn,
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    {},
+                )
+            assert client.secrets.database.generate_credentials.call_count == 3
