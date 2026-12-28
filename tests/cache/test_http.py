@@ -47,7 +47,9 @@ def test_setup_http_cache_wires_middleware_pool_url_and_project_prefix(
     monkeypatch.setattr(http, "Configs", configs)
 
     app = FastAPI()
-    settings = RedisSettings(REDIS_URL="redis://cache-host:6379/2")
+    settings = RedisSettings(
+        REDIS_URL="redis://cache-host:6379/2", REDIS_MAX_CONNECTIONS=1024
+    )
     setup_http_cache(app, settings)
 
     assert any(
@@ -55,6 +57,7 @@ def test_setup_http_cache_wires_middleware_pool_url_and_project_prefix(
     )
     assert app.exception_handlers.get(CacheHitException) is not None
     assert get_settings().url == "redis://cache-host:6379/2"
+    assert get_settings().max_connections == 1024
     assert get_settings().prefix == "my_service:http"
 
 

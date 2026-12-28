@@ -6,6 +6,7 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 from freezegun import freeze_time
+from granian.constants import HTTPModes, Interfaces, Loops
 from pydantic import BaseModel
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -142,15 +143,68 @@ def test_main_binds_to_the_host_from_the_environment(
         monkeypatch.setenv("APP_HOST", env)
     configs = MagicMock()
     configs.__getitem__.return_value.general = LauncherSettings()
-    run = Mock()
+    granian_cls = MagicMock()
     monkeypatch.setattr(launcher_main, "Configs", configs)
     monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
     monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())
-    monkeypatch.setattr(launcher_main.uvicorn, "run", run)
+    monkeypatch.setattr(launcher_main, "Granian", granian_cls)
 
     launcher_main.main()
 
-    assert run.call_args.kwargs["host"] == host
+    assert granian_cls.call_args.kwargs["address"] == host
+    granian_cls.return_value.serve.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("debug", "respawn_setting", "expected_respawn"),
+    [
+        (False, True, True),
+        (False, False, False),
+        (True, True, False),
+    ],
+)
+def test_main_configures_granian_defaults_and_respawn(
+    monkeypatch,
+    debug: bool,
+    respawn_setting: bool,
+    expected_respawn: bool,
+):
+    monkeypatch.delenv("APP_HOST", raising=False)
+    configs = MagicMock()
+    configs.__getitem__.return_value.general = LauncherSettings(
+        DEBUG=debug,
+        WORKERS=8,
+        HTTP_MODE="1",
+        BACKLOG=4096,
+        BACKPRESSURE=2048,
+        ACCESS_LOG=False,
+        RESPAWN_FAILED_WORKERS=respawn_setting,
+    )
+    granian_cls = MagicMock()
+    monkeypatch.setattr(launcher_main, "Configs", configs)
+    monkeypatch.setattr(launcher_main, "get_settings_cls", Mock())
+    monkeypatch.setattr(launcher_main, "get_tenant_cls", Mock())
+    monkeypatch.setattr(launcher_main, "Granian", granian_cls)
+    monkeypatch.setattr(launcher_main.sys, "platform", "linux")
+
+    launcher_main.main()
+
+    assert granian_cls.call_args.kwargs == {
+        "target": "fastloom.launcher.main:app",
+        "address": "0.0.0.0",
+        "port": 8000,
+        "interface": Interfaces.ASGI,
+        "workers": 8,
+        "loop": Loops.uvloop,
+        "http": HTTPModes.http1,
+        "backlog": 4096,
+        "backpressure": 2048,
+        "log_access": False,
+        "respawn_failed_workers": expected_respawn,
+        "reload": debug,
+        "factory": True,
+    }
+    granian_cls.return_value.serve.assert_called_once_with()
 
 
 def test_public_subapp_isolates_internal_routes_and_shares_overrides(

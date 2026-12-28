@@ -6,7 +6,7 @@ A Fastloom service is a Python project with three well-known files at its root:
 - `app.py` — declares an `app: fastloom.launcher.schemas.App` instance.
 - `tenants.yaml` — provides defaults under a `default:` key, plus optional per-tenant overrides.
 
-The launcher imports these three files dynamically from the current working directory at startup. The CLI entrypoint `launch` (registered in `pyproject.toml`) runs uvicorn against `fastloom.launcher.main:app` with `factory=True`.
+The launcher imports these three files dynamically from the current working directory at startup. The CLI entrypoint `launch` (registered in `pyproject.toml`) runs granian (`--interface asgi`, `uvloop`) against `fastloom.launcher.main:app` with `factory=True`.
 
 ## 1. Install
 
@@ -115,11 +115,11 @@ Route triples are `(router, prefix, openapi_tag)`, mounted under `FastAPISetting
 ## 5. Run it
 
 ```bash
-# dev (uvicorn --reload when LauncherSettings.DEBUG=true); binds APP_HOST:APP_PORT
+# dev (granian --reload when LauncherSettings.DEBUG=true); binds APP_HOST:APP_PORT
 launch
 
 # or directly, where --host/--port replace APP_HOST/APP_PORT
-uvicorn fastloom.launcher.main:app --factory --host 0.0.0.0 --port 8000
+granian fastloom.launcher.main:app --factory --interface asgi --loop uvloop --host 0.0.0.0 --port 8000
 ```
 
 Once running:

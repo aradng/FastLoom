@@ -27,11 +27,19 @@ class RedisHandler(BoundSingleton):
         self.enabled = False
         if not AREDIS_OM_INSTALLED:
             return
-        self.redis = get_redis_connection(url=str(settings.REDIS_URL))
-        self.redis_bytes = Redis.from_url(
-            url=str(settings.REDIS_URL), decode_responses=False
+        self.redis = get_redis_connection(
+            url=str(settings.REDIS_URL),
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
         )
-        self.sync_redis = SyncRedis.from_url(url=str(settings.REDIS_URL))
+        self.redis_bytes = Redis.from_url(
+            url=str(settings.REDIS_URL),
+            decode_responses=False,
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
+        )
+        self.sync_redis = SyncRedis.from_url(
+            url=str(settings.REDIS_URL),
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
+        )
         with suppress(ConnectionError):
             self.enabled = self.sync_redis.ping()
         self.cache_backend = CacheBackend(self.redis)

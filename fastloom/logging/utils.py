@@ -1,5 +1,6 @@
 import logging
 import re
+from collections.abc import Mapping
 from re import Pattern
 
 import click
@@ -37,9 +38,12 @@ class EndpointFilter(logging.Filter):
         self.excluded_endpoints = excluded_endpoints
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not isinstance(record.args, tuple) or len(record.args) < 3:
+        if isinstance(record.args, Mapping):
+            endpoint = record.args.get("path")
+        elif isinstance(record.args, tuple) and len(record.args) >= 3:
+            endpoint = record.args[2]
+        else:
             return True
-        endpoint = record.args[2]
         if not isinstance(endpoint, str):
             return True
         return not any(

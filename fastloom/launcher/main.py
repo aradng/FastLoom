@@ -1,13 +1,15 @@
 import logging
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from logging import Logger
 from typing import Any
 
-import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi.routing import iter_route_contexts
+from granian import Granian
+from granian.constants import HTTPModes, Interfaces, Loops
 from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import Route
 
@@ -160,11 +162,21 @@ def app():
 def main():
     Configs(get_settings_cls(), get_tenant_cls())
     launcher_settings = Configs[LauncherSettings].general
-    uvicorn.run(
-        app=f"{__name__}:app",
-        host=launcher_settings.APP_HOST,
+    Granian(
+        target=f"{__name__}:app",
+        address=launcher_settings.APP_HOST,
         port=launcher_settings.APP_PORT,
-        reload=launcher_settings.DEBUG,
+        interface=Interfaces.ASGI,
         workers=launcher_settings.WORKERS,
+        loop=Loops.auto if sys.platform == "win32" else Loops.uvloop,
+        http=HTTPModes(launcher_settings.HTTP_MODE),
+        backlog=launcher_settings.BACKLOG,
+        backpressure=launcher_settings.BACKPRESSURE,
+        log_access=launcher_settings.ACCESS_LOG,
+        respawn_failed_workers=(
+            launcher_settings.RESPAWN_FAILED_WORKERS
+            and not launcher_settings.DEBUG
+        ),
+        reload=launcher_settings.DEBUG,
         factory=True,
-    )
+    ).serve()

@@ -4,14 +4,14 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 
 **Symbols at a glance**
 
-- `fastloom.launcher.main.app()` — FastAPI factory used by uvicorn (`--factory` mode).
-- `fastloom.launcher.main.main()` — CLI entrypoint installed as `launch`; runs uvicorn against the factory.
+- `fastloom.launcher.main.app()` — FastAPI factory used by granian (`--factory` mode).
+- `fastloom.launcher.main.main()` — CLI entrypoint installed as `launch`; runs granian (`--interface asgi`, `uvloop`, HTTP/1 by default) against the factory.
 - `fastloom.launcher.schemas.App` — declarative pydantic model your `app.py` exports.
-- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`.
+- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`.
 - `fastloom.launcher.utils.combine_lifespans` — compose multiple `Lifespan` context managers into one.
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
-- `fastloom.launcher.utils.reload_app` — touch the caller's source file to trigger uvicorn `--reload`.
+- `fastloom.launcher.utils.reload_app` — touch the caller's source file to trigger granian `--reload` (or send `SIGHUP` when `DEBUG=False`).
 
 ## Discovery contract
 
@@ -97,9 +97,14 @@ It accepts both FastAPI-style lifespans (yield `None`) and FastMCP-style (yield 
 class LauncherSettings(BaseModel):
     APP_HOST: EnvBackend[str] = EnvDefault("0.0.0.0")
     APP_PORT: int = 8000
-    DEBUG: bool = True       # enables uvicorn --reload
+    DEBUG: bool = True             # enables granian reload (disables failed-worker respawn)
     WORKERS: int = 4
     SETTINGS_PUBLIC: bool = False  # when True, /tenant_* is reachable through API_PREFIX too
+    HTTP_MODE: Literal["auto", "1", "2"] = "1"
+    BACKLOG: int = 4096
+    BACKPRESSURE: int = 2048       # per-worker in-flight concurrency cap (overrides granian's backlog/workers default)
+    ACCESS_LOG: bool = True
+    RESPAWN_FAILED_WORKERS: bool = True
 ```
 
 `APP_HOST` reads the environment variable of the same name when it is set (the `EnvBackend` idiom from [settings.md](settings.md)), so a container can rebind without touching `tenants.yaml`.
@@ -108,7 +113,7 @@ The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are regis
 
 ## `reload_app`
 
-A helper used by the system `/reload` endpoint to trigger uvicorn `--reload` from inside a request handler. Walks the call stack to find the first frame outside the library, touches that file, and (when not in `DEBUG`) sends `SIGHUP` to the parent process.
+A helper used by the system `/reload` endpoint to trigger granian reload from inside a request handler. Walks the call stack to find the first frame outside the library, touches that file, and (when not in `DEBUG`) sends `SIGHUP` to the parent process.
 
 ## Related
 

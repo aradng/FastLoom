@@ -4,7 +4,7 @@ Fastloom uses Redis for two distinct purposes: a per-tenant settings cache (and 
 
 **Symbols at a glance**
 
-- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`).
+- `fastloom.cache.settings.RedisSettings` — `REDIS_URL` (default `redis://localhost:6379/0`), `REDIS_MAX_CONNECTIONS` (default `2000`, applied to `redis`, `redis_bytes`, `sync_redis`, and `fastapi-redis-sdk`; explicit `?max_connections=` in `REDIS_URL` still takes precedence).
 - `fastloom.cache.lifehooks.RedisHandler` — singleton holding sync + async (decoded and raw-bytes) `Redis` clients, plus a `cache_backend` (see [HTTP response caching](#http-response-caching)).
 - `fastloom.cache.http` — launcher wiring for `fastapi-redis-sdk` (bundled in the `redis` extra).
 - `fastloom.cache.base.BaseCache` — `redis-om` `JsonModel` base.
