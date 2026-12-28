@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncGenerator, Mapping
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any, Self
+
+from fastapi import FastAPI
 
 from fastloom.auth import Claims
 from fastloom.extras import UNLEASH_INSTALLED
 from fastloom.flags.settings import UnleashMode, UnleashSettings
 from fastloom.meta import BoundSingleton
+from fastloom.settings.base import ProjectSettings
 from fastloom.tenant import Tenant
+from fastloom.tenant.settings import Configs
 
 if TYPE_CHECKING or UNLEASH_INSTALLED:
     from UnleashClient import UnleashClient
@@ -110,3 +115,30 @@ class UnleashHandler(BoundSingleton):
         if cls._self is not None and cls.enabled:
             cls.client.destroy()
             cls.unbind()
+
+    @classmethod
+    @asynccontextmanager
+    async def lifespan(
+        cls,
+        settings: UnleashSettings,
+        *,
+        app_name: str | None = None,
+    ) -> AsyncGenerator[Self]:
+        instance = cls(settings, app_name=app_name)
+        try:
+            yield instance
+        finally:
+            cls.close()
+
+
+@asynccontextmanager
+async def unleash_lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+    project_name = (
+        Configs[ProjectSettings].general.PROJECT_NAME
+        if isinstance(Configs[ProjectSettings].general, ProjectSettings)
+        else None
+    )
+    async with UnleashHandler.lifespan(
+        Configs[UnleashSettings].general, app_name=project_name
+    ):
+        yield
