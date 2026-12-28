@@ -7,11 +7,11 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 - `fastloom.launcher.main.app()` — FastAPI factory used by the ASGI server (`factory=True`).
 - `fastloom.launcher.main.main()` — CLI entrypoint installed as `launch`; runs the ASGI server against the factory.
 - `fastloom.launcher.schemas.App` — declarative pydantic model your `app.py` exports.
-- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `LOOP`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`.
+- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `LOOP`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`, `RESPAWN_INTERVAL`, `WORKERS_LIFETIME`, `WORKERS_KILL_TIMEOUT`.
 - `fastloom.launcher.utils.combine_lifespans` — compose multiple `Lifespan` context managers into one.
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
-- `fastloom.launcher.utils.reload_app` — touch the caller's source file to trigger live reload (or send `SIGHUP` when `DEBUG=False`).
+- `fastloom.launcher.utils.reload_app` — send `SIGHUP` to the Granian master process (gated by `FASTLOOM_GRANIAN_PID` so it is a safe no-op outside `launch`).
 
 ## Discovery contract
 
@@ -106,6 +106,9 @@ class LauncherSettings(BaseModel):
     BACKPRESSURE: int | None = None  # None -> server default (backlog // workers)
     ACCESS_LOG: bool = False
     RESPAWN_FAILED_WORKERS: bool = False
+    RESPAWN_INTERVAL: float = 3.5          # seconds between spawning a replacement worker and stopping the old one
+    WORKERS_LIFETIME: int | None = None    # rolling graceful worker respawn interval (seconds, >= 60; requires DEBUG=False)
+    WORKERS_KILL_TIMEOUT: int | None = None  # max seconds to wait for graceful worker drain before force-kill
 ```
 
 `APP_HOST` reads the environment variable of the same name when it is set (the `EnvBackend` idiom from [settings.md](settings.md)), so a container can rebind without touching `tenants.yaml`.
@@ -114,7 +117,7 @@ The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are regis
 
 ## `reload_app`
 
-A helper used by the system `/reload` endpoint to trigger ASGI server reload from inside a request handler. Walks the call stack to find the first frame outside the library, touches that file, and (when not in `DEBUG`) sends `SIGHUP` to the parent process.
+Used by the system `/reload` endpoint to trigger a graceful Granian worker reload via `SIGHUP` (works in both `DEBUG=True` and `DEBUG=False`). Gated on `FASTLOOM_GRANIAN_PID == os.getppid()` and atomically deduplicated per reload generation via `O_CREAT | O_EXCL` inside a per-launch `0o700` directory (`FASTLOOM_RELOAD_DIR`) so calling it outside `launch` (tests, scripts, Celery) returns `False` instead of terminating the parent process, stale markers cannot persist across container restarts, and concurrent workers cannot trigger duplicate reloads. Note that Granian ignores `WORKERS_LIFETIME` whenever `DEBUG=True` (`reload=True`).
 
 ## Related
 

@@ -131,7 +131,7 @@ beta:
 - `GET /tenant_schema` — JSON Schema for `TenantSettings`.
 - `GET /tenant_settings?tenant=<name>` — current resolved settings.
 - `POST /tenant_settings?tenant=<name>` — partial update merged with the existing document; cache invalidated.
-- `GET /reload` — triggers uvicorn reload (touches a service file).
+- `GET /reload` — triggers a deduped graceful Granian worker reload via `SIGHUP` (see [launcher.md#reload_app](launcher.md#reload_app)).
 
 These are registered bare on `/` by default so the edge gateway (which only forwards `API_PREFIX`) cannot reach them. When `LauncherSettings.SETTINGS_PUBLIC=True`, they are also mounted under `API_PREFIX`. Treat the bare path as admin-only/internal traffic.
 
