@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from hvac.exceptions import Forbidden
@@ -239,47 +239,68 @@ def test_configs_fails_fast_when_vault_addr_set_without_hvac(
         Configs(Svc, BaseModel)
 
 
-async def test_vault_database_lease_renew_rotate_backoff_and_static() -> None:
-    rotated = AsyncMock()
-    with patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls:
+async def test_vault_database_lease_lazy_overlap_fallback_and_static(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = [1000.0]
+    with (
+        patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+        patch("fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]),
+    ):
         client = mock_cls.return_value
         client.secrets.database.generate_credentials.return_value = {
             "data": {"username": "u1", "password": "p1"},
             "lease_id": "l1",
-            "lease_duration": 3600,
+            "lease_duration": 7200,
             "renewable": True,
         }
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
 
-        lease = VaultDatabaseLease("pg-role", on_rotate=rotated)
+        lease = VaultDatabaseLease("pg-role", pool_recycle=1800)
         assert isinstance(lease._creds, DatabaseCredentials)
-        assert (lease.username, lease.password) == ("u1", "p1")
-        assert lease._creds.next_sleep() == 2520
-        assert 1.0 <= lease._retry_sleep(1) <= 5.0
-        assert lease._retry_sleep(2) == 10.0
+        assert lease.get_credentials() == ("u1", "p1")
+        assert client.secrets.database.generate_credentials.call_count == 1
 
-        client.sys.renew_lease.return_value = {
-            "lease_id": "l1",
-            "lease_duration": 3000,
-            "renewable": False,
-        }
-        await lease._step()
-        assert lease.username == "u1"
-        assert lease._creds.renewable is False
-        rotated.assert_not_awaited()
+        now[0] = 4599.0
+        assert lease.get_credentials() == ("u1", "p1")
+        assert client.secrets.database.generate_credentials.call_count == 1
 
+        now[0] = 4600.0
+        client.secrets.database.generate_credentials.side_effect = (
+            RuntimeError("vault hiccup")
+        )
+        assert lease.get_credentials() == ("u1", "p1")
+
+        client.secrets.database.generate_credentials.side_effect = None
         client.secrets.database.generate_credentials.return_value = {
             "data": {"username": "u2", "password": "p2"},
             "lease_id": "l2",
-            "lease_duration": 3600,
+            "lease_duration": 7200,
             "renewable": True,
         }
-        await lease._step()
+        assert lease.get_credentials() == ("u2", "p2")
         assert (lease.username, lease.password) == ("u2", "p2")
-        rotated.assert_awaited_once()
+
+        now[0] = 20000.0
+        client.secrets.database.generate_credentials.side_effect = (
+            RuntimeError("vault down")
+        )
+        with pytest.raises(RuntimeError, match="vault down"):
+            lease.get_credentials()
 
         await lease.revoke()
         client.sys.revoke_lease.assert_called_once_with(lease_id="l2")
+
+        client.secrets.database.generate_credentials.side_effect = None
+        client.secrets.database.generate_credentials.return_value = {
+            "data": {"username": "u3", "password": "p3"},
+            "lease_id": "l3",
+            "lease_duration": 1800,
+            "renewable": True,
+        }
+        with caplog.at_level("WARNING"):
+            VaultDatabaseLease("pg-short", pool_recycle=1800)
+        assert "too short" in caplog.text
 
         client.secrets.database.get_static_credentials.return_value = {
             "data": {
@@ -289,12 +310,8 @@ async def test_vault_database_lease_renew_rotate_backoff_and_static() -> None:
                 "ttl": 100,
             }
         }
-        static_rotated = AsyncMock()
-        static_lease = VaultDatabaseLease(
-            "pg-static", static=True, on_rotate=static_rotated
-        )
+        static_lease = VaultDatabaseLease("pg-static", static=True)
         assert isinstance(static_lease._creds, StaticDatabaseCredentials)
-        assert static_lease._creds.next_sleep() == 102
         client.secrets.database.get_static_credentials.return_value = {
             "data": {
                 "username": "static_u",
@@ -303,9 +320,9 @@ async def test_vault_database_lease_renew_rotate_backoff_and_static() -> None:
                 "ttl": 86400,
             }
         }
-        await static_lease._step()
-        assert static_lease.password == "sp2"
-        static_rotated.assert_awaited_once()
+        assert static_lease.get_credentials() == ("static_u", "sp2")
+        await static_lease.revoke()
+        assert client.sys.revoke_lease.call_count == 1
 
 
 async def test_pg_manager_vault_fail_fast_and_teardown_order() -> None:
@@ -323,7 +340,7 @@ async def test_pg_manager_vault_fail_fast_and_teardown_order() -> None:
         client.secrets.database.generate_credentials.return_value = {
             "data": {"username": "dyn_u", "password": "dyn_p"},
             "lease_id": "lease-order",
-            "lease_duration": 3600,
+            "lease_duration": 7200,
             "renewable": True,
         }
         client.sys.revoke_lease.side_effect = lambda lease_id: events.append(
@@ -340,9 +357,6 @@ async def test_pg_manager_vault_fail_fast_and_teardown_order() -> None:
 
             with patch.object(type(mgr.engine), "dispose", tracked_dispose):
                 assert mgr._vault_lease is not None
-                await mgr._rotate_pool()
-                assert events == ["dispose:False"]
-
                 cparams: dict[str, str] = {}
                 cast(Any, mgr.engine.sync_engine.dialect.dispatch).do_connect(
                     mgr.engine.sync_engine.dialect, MagicMock(), (), cparams
@@ -352,7 +366,6 @@ async def test_pg_manager_vault_fail_fast_and_teardown_order() -> None:
 
         assert PGManager._self is None
         assert events == [
-            "dispose:False",
             "dispose:True",
             "revoke:lease-order",
         ]

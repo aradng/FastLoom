@@ -60,9 +60,6 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     def instrument(self) -> None:
         self._instrument()
 
-    def start(self) -> None:
-        pass
-
     @classmethod
     async def close(cls) -> None:
         if cls._self is not None:
@@ -75,7 +72,6 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
     @asynccontextmanager
     async def lifespan(cls, settings: T) -> AsyncGenerator[Self]:
         instance = cls(settings)
-        instance.start()
         try:
             yield instance
         finally:
@@ -116,9 +112,6 @@ class SQLAlchemyManager[T: BaseModel](BoundSingleton):
 class PGManager(SQLAlchemyManager[PostgresSettings]):
     _vault_lease: VaultDatabaseLease | None = None
 
-    async def _rotate_pool(self) -> None:
-        await self.engine.dispose(close=False)
-
     def get_engine(self) -> AsyncEngine:
         if hasattr(self, "engine"):
             return self.engine
@@ -132,7 +125,7 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             lease = VaultDatabaseLease(
                 self.settings.POSTGRES_VAULT_ROLE,
                 static=self.settings.POSTGRES_VAULT_STATIC,
-                on_rotate=self._rotate_pool,
+                pool_recycle=self.settings.POSTGRES_POOL_RECYCLE,
             )
         self._vault_lease = lease
         self.engine = create_async_engine(
@@ -153,22 +146,17 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
                 _cargs: Sequence[Any],  # NOTE: DBAPI positional args
                 cparams: dict[str, Any],  # NOTE: DBAPI connect kwargs
             ) -> None:
-                cparams["user"] = lease.username
-                cparams["password"] = lease.password
+                username, password = lease.get_credentials()
+                cparams["user"] = username
+                cparams["password"] = password
 
         return self.engine
-
-    def start(self) -> None:
-        if self._vault_lease is not None:
-            self._vault_lease.start()
 
     @classmethod
     async def close(cls) -> None:
         if cls._self is None:
             return
         lease = cls._vault_lease
-        if lease is not None:
-            await lease.stop()
         try:
             await super().close()
         finally:

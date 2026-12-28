@@ -92,7 +92,7 @@ When `MCPSettings.MCP_ENABLED` is set, a FastMCP ASGI app is registered on an ex
 
 ### Vault (`fastloom/vault/`)
 
-`VaultHandler` (extra `vault`: `hvac`) is a thread-safe `BoundSingleton` initialized by `Configs._setup_vault()` before YAML validation. Supports tokenless Vault Proxy / Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; resolves `vault://<path>#<key>` references in `tenants.yaml`; overlays `VAULT_SECRET_PATH`; and drives zero-downtime Postgres credential renewal/rotation via `VaultDatabaseLease` + `PGManager`'s `do_connect` hook. See `docs/vault.md`.
+`VaultHandler` (extra `vault`: `hvac`) is a thread-safe `BoundSingleton` initialized by `Configs._setup_vault()` before YAML validation. Supports tokenless Vault Proxy / Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; resolves `vault://<path>#<key>` references in `tenants.yaml`; overlays `VAULT_SECRET_PATH`; and drives loop-free, zero-downtime Postgres credential rotation via `VaultDatabaseLease` + `PGManager`'s `do_connect` hook. See `docs/vault.md`.
 
 ### Policy (`fastloom/policy/`)
 

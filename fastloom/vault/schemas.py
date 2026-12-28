@@ -64,13 +64,9 @@ class VaultLease(BaseModel):
 
 
 class DatabaseCredentials(BaseDatabaseCredentials, VaultLease):
-    def next_sleep(self) -> float:
-        return max(int(self.lease_duration * 0.7), 5)
+    pass
 
 
 class StaticDatabaseCredentials(BaseDatabaseCredentials):
     rotation_period: int = Field(ge=0)
     ttl: int = Field(ge=0)
-
-    def next_sleep(self) -> float:
-        return max(min(self.ttl + 2, 3600), 5)
