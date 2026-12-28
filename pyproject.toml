@@ -53,6 +53,12 @@ postgres = [
     "sqlalchemy[postgresql-asyncpg]>=2.0.49,<3.0.0",
     "logfire[sqlalchemy,asyncpg]>=6.3.0,<7.0.0",
 ]
+clickhouse = [
+    "sqlalchemy>=2.0.49,<3.0.0",
+    "clickhouse-sqlalchemy>=0.3.2,<0.4.0",
+    "asynch>=0.2.5,<1.0.0",
+    "logfire[sqlalchemy]>=6.3.0,<7.0.0",
+]
 celery = ["celery>=5.5.3,<6.0.0", "logfire[celery]>=6.3.0,<7.0.0"]
 httpx = []
 requests = ["requests>=2.32.0,<3.0.0", "logfire[requests]>=6.3.0,<7.0.0"]

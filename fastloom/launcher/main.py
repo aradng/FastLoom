@@ -15,9 +15,9 @@ from starlette.routing import Route
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
-from fastloom.db.sql.manager import PGManager
-from fastloom.db.sql.settings import PostgresSettings
-from fastloom.extras import SQLALCHEMY_INSTALLED
+from fastloom.db.sql.lifehooks import ch_lifespan, pg_lifespan
+from fastloom.db.sql.settings import ClickHouseSettings, PostgresSettings
+from fastloom.extras import CLICKHOUSE_INSTALLED, POSTGRES_INSTALLED
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -53,23 +53,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await service_app.load()
     init_streams(service_app.stream_models)
 
-    postgres_ready = False
-    if SQLALCHEMY_INSTALLED and isinstance(
-        Configs[PostgresSettings].general, PostgresSettings
-    ):
-        PGManager(Configs[PostgresSettings].general)
-        postgres_ready = True
-
     if Configs.cache_enabled:
         from aredis_om import Migrator
 
         await Migrator().run()
 
-    try:
-        yield
-    finally:
-        if postgres_ready:
-            await PGManager.close()
+    yield
+
+
+def _lifespans(service_app: Any) -> list[Any]:
+    lifespans: list[Any] = [lifespan]
+    if POSTGRES_INSTALLED and isinstance(
+        Configs[PostgresSettings].general, PostgresSettings
+    ):
+        lifespans.append(pg_lifespan)
+    if CLICKHOUSE_INSTALLED and isinstance(
+        Configs[ClickHouseSettings].general, ClickHouseSettings
+    ):
+        lifespans.append(ch_lifespan)
+    if isinstance(Configs[MCPSettings].general, MCPSettings):
+        lifespans.append(mcp_lifespan)
+    lifespans.append(service_app.lifespan_fn)
+    return lifespans
 
 
 @lru_cache
@@ -79,9 +84,6 @@ def app():
         setup_logging(Configs[LoggingSettings].general)
     setup_brokers()
     service_app = get_app()
-    lifespans = [lifespan]
-    if isinstance(Configs[MCPSettings].general, MCPSettings):
-        lifespans.append(mcp_lifespan)
     fastapi_settings = Configs[FastAPISettings].general
 
     with InitMonitoring(
@@ -90,9 +92,7 @@ def app():
         otel_sampling=service_app.otel_sampling,
     ) as monitor:
         public_app = FastAPI(
-            lifespan=combine_lifespans(
-                *(lifespans + [service_app.lifespan_fn])
-            ),
+            lifespan=combine_lifespans(*_lifespans(service_app)),
             title=fastapi_settings.PROJECT_NAME,
             dependencies=[Depends(get_language)],
             swagger_ui_init_oauth={
