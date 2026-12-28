@@ -51,7 +51,6 @@ _MODULES = (
     "fastloom.flags.lifehooks",
     "fastloom.flags.schemas",
     "fastloom.db.lifehooks",
-    "fastloom.db.manager",
     "fastloom.db.healthcheck",
     "fastloom.db.schemas",
     "fastloom.db.transactions",

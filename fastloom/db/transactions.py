@@ -5,8 +5,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
-from fastloom.db.lifehooks import get_mongo_client
-from fastloom.db.manager import MongoManager
+from fastloom.db.lifehooks import get_active_mongo_client, get_mongo_client
 
 if TYPE_CHECKING:
     from pymongo import AsyncMongoClient
@@ -19,15 +18,12 @@ class MongoTransactionManager:
         self._owns_client = True
 
     async def __aenter__(self) -> AsyncClientSession:
-        if MongoManager.is_initialized() and (
-            self.mongo_uri is None
-            or self.mongo_uri == MongoManager.settings.MONGO_URI
-        ):
-            self.client: AsyncMongoClient[Any] = MongoManager.client
+        if (active := get_active_mongo_client(self.mongo_uri)) is not None:
+            self.client: AsyncMongoClient[Any] = active
             self._owns_client = False
         elif self.mongo_uri is None:
             raise RuntimeError(
-                "MongoManager is not initialized and no mongo_uri was provided"
+                "MongoDB is not initialized and no mongo_uri was provided"
             )
         else:
             self.client = await get_mongo_client(self.mongo_uri)

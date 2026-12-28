@@ -4,8 +4,7 @@ Fastloom uses Beanie as the MongoDB ODM. The launcher auto-discovers `Document` 
 
 **Symbols at a glance**
 
-- `fastloom.db.manager.MongoManager` — `BoundSingleton` owning `client`, `db`, `lifespan()` / `app_lifespan()`, `close()`, and optional Vault credential support (see [vault.md](vault.md)).
-- `fastloom.db.lifehooks.init_db`, `get_models`, `get_mongo_client`, `destroy_db`.
+- `fastloom.db.lifehooks.init_db`, `close_db`, `get_active_mongo_client`, `get_models`, `get_mongo_client`, `destroy_db`.
 - `fastloom.db.schemas.CreatedAtSchema`, `CreatedUpdatedAtSchema` — timestamp mixins.
 - `fastloom.db.schemas.BasePaginationQuery`, `PaginatedResponse[T]`, `PageLimit`, `PageOffset` — pagination contracts.
 - `fastloom.db.schemas.BaseTenantSettingsDocument` — backing collection for per-tenant settings (Settings collection name: `settings`).

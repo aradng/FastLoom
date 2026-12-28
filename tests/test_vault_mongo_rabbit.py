@@ -22,7 +22,12 @@ from yarl import URL
 
 from fastloom.credentials import resolve_credentials
 from fastloom.db.healthcheck import check_mongo_connection
-from fastloom.db.manager import MongoManager, _AuthFailureListener
+from fastloom.db.lifehooks import (
+    _AuthFailureListener,
+    close_db,
+    get_active_mongo_client,
+    init_db,
+)
 from fastloom.db.settings import MongoSettings
 from fastloom.db.transactions import MongoTransactionManager, with_transaction
 from fastloom.launcher.settings import LauncherSettings
@@ -97,15 +102,11 @@ async def _clean_singletons(monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv(var, raising=False)
     RabbitSubscriber._topology_connection = None
     RabbitSubscriber._topology_channel = None
-    with (
-        VaultHandler.unbound(),
-        MongoManager.unbound(),
-        RabbitSubscriber.unbound(),
-    ):
+    with VaultHandler.unbound(), RabbitSubscriber.unbound():
         try:
             yield
         finally:
-            await MongoManager.close()
+            await close_db()
             RabbitSubscriber._topology_connection = None
             RabbitSubscriber._topology_channel = None
 
@@ -176,11 +177,9 @@ def test_reload_app_gating_and_dedup(monkeypatch: pytest.MonkeyPatch) -> None:
             assert reload_app() is True
             mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
 
-            # Second worker in the same generation is deduplicated atomically
             assert reload_app() is False
             mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
 
-            # Next generation can trigger reload again
             monkeypatch.setenv("FASTLOOM_RELOAD_GEN", "1")
             assert reload_app() is True
             assert mock_kill.call_count == 2
@@ -189,7 +188,7 @@ def test_reload_app_gating_and_dedup(monkeypatch: pytest.MonkeyPatch) -> None:
             reload_marker_path(ppid, gen).unlink(missing_ok=True)
 
 
-async def test_mongo_manager_vault_lifecycle_reuse_and_sighup_recovery(
+async def test_mongo_init_close_reuse_and_sighup_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = [1000.0]
@@ -207,10 +206,10 @@ async def test_mongo_manager_vault_lifecycle_reuse_and_sighup_recovery(
         return client1
 
     monkeypatch.setattr(
-        "fastloom.db.manager.get_mongo_client", fake_get_client
+        "fastloom.db.lifehooks.get_mongo_client", fake_get_client
     )
     init_mock = AsyncMock()
-    monkeypatch.setattr("fastloom.db.manager.init_beanie", init_mock)
+    monkeypatch.setattr("beanie.init_beanie", init_mock)
 
     with (
         patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
@@ -227,68 +226,67 @@ async def test_mongo_manager_vault_lifecycle_reuse_and_sighup_recovery(
                 VAULT_DB_FAILURE_BACKOFF=30.0,
             )
         )
-        settings = MongoSettings(
-            MONGO_URI="mongodb://mongo:27017/?authSource=admin",
-            MONGO_DATABASE="app",
-            MONGO_VAULT=VaultRoleConfig(role="mongo-role"),
-        )
+        uri = "mongodb://mongo:27017/?authSource=admin"
         reload_hook = MagicMock(return_value=True)
 
-        async with MongoManager.lifespan(
-            settings, [_SampleDoc], on_auth_failure=reload_hook
-        ) as mgr:
-            assert created[0][1:3] == ("mu1", "mp1")
-            init_mock.assert_awaited_once()
+        await init_db(
+            "app",
+            [_SampleDoc],
+            uri,
+            vault=VaultRoleConfig(role="mongo-role"),
+            on_auth_failure=reload_hook,
+        )
+        assert created[0][1:3] == ("mu1", "mp1")
+        assert get_active_mongo_client(uri) is client1
+        init_mock.assert_awaited_once()
 
-            await check_mongo_connection(settings.MONGO_URI)
-            client1.admin.command.assert_awaited_once_with("ping")
+        await check_mongo_connection(uri)
+        client1.admin.command.assert_awaited_once_with("ping")
 
-            other_client = _fake_mongo_client("other")
-            other_client.__aenter__ = AsyncMock(return_value=other_client)
-            other_client.__aexit__ = AsyncMock(return_value=None)
-            monkeypatch.setattr(
-                pymongo, "AsyncMongoClient", lambda *a, **kw: other_client
-            )
-            await check_mongo_connection("mongodb://other:27017")
-            other_client.admin.command.assert_awaited_once_with("ping")
+        other_client = _fake_mongo_client("other")
+        other_client.__aenter__ = AsyncMock(return_value=other_client)
+        other_client.__aexit__ = AsyncMock(return_value=None)
+        monkeypatch.setattr(
+            pymongo, "AsyncMongoClient", lambda *a, **kw: other_client
+        )
+        await check_mongo_connection("mongodb://other:27017")
+        other_client.admin.command.assert_awaited_once_with("ping")
 
-            async with MongoTransactionManager() as session:
-                assert session is client1.start_session.return_value
+        async with MongoTransactionManager() as session:
+            assert session is client1.start_session.return_value
 
-            listener = created[0][3][0]
-            assert isinstance(listener, _AuthFailureListener)
-            listener.started(MagicMock())
-            assert mgr._recovery_task is None
+        listener = created[0][3][0]
+        assert isinstance(listener, _AuthFailureListener)
+        listener.started(MagicMock())
+        assert listener._task is None
 
-            none_failed = MagicMock()
-            none_failed.failure = None
-            listener.failed(none_failed)
-            vault_client.sys.read_lease.assert_not_called()
+        none_failed = MagicMock()
+        none_failed.failure = None
+        listener.failed(none_failed)
+        vault_client.sys.read_lease.assert_not_called()
 
-            # Valid lease: unrelated permission error (code 13) must not reload
-            vault_client.sys.read_lease.return_value = {"data": {"id": "ml1"}}
-            perm_err = MagicMock()
-            perm_err.failure = {"code": 13, "errmsg": "not authorized"}
-            listener.failed(perm_err)
-            assert mgr._recovery_task is not None
-            assert await mgr._recovery_task is False
-            reload_hook.assert_not_called()
+        vault_client.sys.read_lease.return_value = {"data": {"id": "ml1"}}
+        perm_err = MagicMock()
+        perm_err.failure = {"code": 13, "errmsg": "not authorized"}
+        listener.failed(perm_err)
+        assert listener._task is not None
+        assert await listener._task is False
+        reload_hook.assert_not_called()
 
-            # Revoked lease: triggers one-shot SIGHUP reload
-            now[0] = 1031.0
-            vault_client.sys.read_lease.side_effect = InvalidRequest("revoked")
-            auth_err = MagicMock()
-            auth_err.failure = {"code": 18, "errmsg": "auth failed"}
-            listener.failed(auth_err)
-            assert mgr._recovery_task is not None
-            assert await mgr._recovery_task is True
-            reload_hook.assert_called_once_with()
+        now[0] = 1031.0
+        vault_client.sys.read_lease.side_effect = InvalidRequest("revoked")
+        auth_err = MagicMock()
+        auth_err.failure = {"code": 18, "errmsg": "auth failed"}
+        listener.failed(auth_err)
+        assert listener._task is not None
+        assert await listener._task is True
+        reload_hook.assert_called_once_with()
 
-            # Subsequent failures are suppressed once reload is triggered
-            listener.failed(auth_err)
-            reload_hook.assert_called_once_with()
+        listener.failed(auth_err)
+        reload_hook.assert_called_once_with()
 
-        assert MongoManager.is_initialized() is False
+        await close_db()
+        assert get_active_mongo_client() is None
         client1.close.assert_awaited_once()
         assert [
             c.kwargs["lease_id"]
@@ -296,19 +294,24 @@ async def test_mongo_manager_vault_lifecycle_reuse_and_sighup_recovery(
         ] == ["ml2"]
 
 
-async def test_mongo_manager_di_and_init_rollback(
+async def test_mongo_di_and_init_rollback(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     c1 = _fake_mongo_client("c1")
     c2 = _fake_mongo_client("c2")
     queue = [c1, c2]
+    listeners: list[_AuthFailureListener] = []
 
-    async def fake_get_client(*_a: Any, **_kw: Any) -> MagicMock:
+    async def fake_get_client(
+        *_a: Any, event_listeners: list[Any] | None = None, **_kw: Any
+    ) -> MagicMock:
+        if event_listeners:
+            listeners.extend(event_listeners)
         return queue.pop(0)
 
     monkeypatch.setattr(
-        "fastloom.db.manager.get_mongo_client", fake_get_client
+        "fastloom.db.lifehooks.get_mongo_client", fake_get_client
     )
 
     custom_provider = MagicMock()
@@ -322,18 +325,17 @@ async def test_mongo_manager_di_and_init_rollback(
     custom_provider.close_sync = MagicMock()
     custom_provider.close = AsyncMock()
 
-    plain_settings = MongoSettings(
-        MONGO_URI="mongodb://mongo:27017/?authSource=admin",
-        MONGO_DATABASE="app",
+    await init_db(
+        "app",
+        [],
+        "mongodb://mongo:27017/?authSource=admin",
+        credentials=custom_provider,
     )
+    with caplog.at_level("WARNING"):
+        assert await listeners[0]._recover() is False
+    assert "credential verification failed" in caplog.text
 
-    async with MongoManager.lifespan(
-        plain_settings, credentials=custom_provider
-    ) as mgr:
-        with caplog.at_level("WARNING"):
-            assert await mgr._handle_auth_failure() is False
-        assert "credential verification failed" in caplog.text
-
+    await close_db()
     c1.close.assert_awaited_once()
     custom_provider.close.assert_not_awaited()
 
@@ -343,18 +345,18 @@ async def test_mongo_manager_di_and_init_rollback(
             _dyn_creds("mu3", "mp3", "ml3")
         )
         VaultHandler(VaultSettings(VAULT_ADDR="http://vault-proxy:8200"))
-        vault_settings = MongoSettings(
-            MONGO_URI="mongodb://mongo:27017/?authSource=admin",
-            MONGO_DATABASE="app",
-            MONGO_VAULT=VaultRoleConfig(role="mongo-role"),
-        )
         monkeypatch.setattr(
-            "fastloom.db.manager.init_beanie",
+            "beanie.init_beanie",
             AsyncMock(side_effect=RuntimeError("init boom")),
         )
         with pytest.raises(RuntimeError, match="init boom"):
-            await MongoManager.start(vault_settings, [_SampleDoc])
-        assert MongoManager.is_initialized() is False
+            await init_db(
+                "app",
+                [_SampleDoc],
+                "mongodb://mongo:27017/?authSource=admin",
+                vault=VaultRoleConfig(role="mongo-role"),
+            )
+        assert get_active_mongo_client() is None
         c2.close.assert_awaited_once()
         vault_client.sys.revoke_lease.assert_called_once_with(lease_id="ml3")
 

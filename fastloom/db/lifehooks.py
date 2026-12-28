@@ -1,15 +1,29 @@
 from __future__ import annotations
 
+import asyncio
+import functools
+import logging
 import pkgutil
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
 from decimal import Decimal
 from importlib import import_module
 from itertools import chain
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
+from fastloom.credentials import (
+    CredentialProvider,
+    Credentials,
+    resolve_credentials,
+)
+from fastloom.extras import PYMONGO_INSTALLED
+from fastloom.launcher.utils import reload_app
+
 if TYPE_CHECKING:
     from beanie import Document, UnionDoc, View
+    from pymongo import AsyncMongoClient
     from pymongo.monitoring import _EventListener
 else:
     try:
@@ -24,6 +38,99 @@ else:
         from pydantic import (
             BaseModel as View,
         )
+
+if TYPE_CHECKING or PYMONGO_INSTALLED:
+    from pymongo import monitoring
+
+logger = logging.getLogger(__name__)
+
+_MONGO_AUTH_ERROR_CODES = frozenset({13, 18})
+
+
+if TYPE_CHECKING or PYMONGO_INSTALLED:
+
+    class _AuthFailureListener(monitoring.CommandListener):
+        def __init__(
+            self,
+            provider: CredentialProvider,
+            creds: Credentials,
+            on_auth_failure: Callable[[], bool],
+        ) -> None:
+            self._provider = provider
+            self._creds = creds
+            self._on_auth_failure = on_auth_failure
+            self._task: asyncio.Task[bool] | None = None
+            self._closed = False
+            self._triggered = False
+
+        def started(self, event: monitoring.CommandStartedEvent) -> None:
+            return
+
+        def succeeded(self, event: monitoring.CommandSucceededEvent) -> None:
+            return
+
+        def failed(self, event: monitoring.CommandFailedEvent) -> None:
+            if (
+                self._closed
+                or self._triggered
+                or not isinstance(event.failure, Mapping)
+                or event.failure.get("code") not in _MONGO_AUTH_ERROR_CODES
+                or (self._task is not None and not self._task.done())
+            ):
+                return
+            with suppress(RuntimeError):
+                self._task = asyncio.get_running_loop().create_task(
+                    self._recover()
+                )
+
+        async def _recover(self) -> bool:
+            if self._closed or self._triggered:
+                return False
+            try:
+                refreshed = await self._provider.on_auth_error(*self._creds)
+            except Exception:
+                logger.warning(
+                    "MongoDB credential verification failed", exc_info=True
+                )
+                return False
+            if refreshed is None or self._closed or self._triggered:
+                return False
+            self._triggered = True
+            reloaded = self._on_auth_failure()
+            logger.warning(
+                "MongoDB credentials expired or revoked; %s",
+                "triggered graceful worker reload"
+                if reloaded
+                else "worker reload unavailable outside Granian",
+            )
+            return reloaded
+
+        async def cancel(self) -> None:
+            self._closed = True
+            if self._task is not None and not self._task.done():
+                self._task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await self._task
+
+
+@dataclass
+class _MongoState:
+    uri: str
+    client: AsyncMongoClient[Any]
+    credentials: CredentialProvider | None
+    owns_credentials: bool
+    listener: _AuthFailureListener | None = None
+
+
+_active: _MongoState | None = None
+
+
+def get_active_mongo_client(
+    mongo_uri: str | None = None,
+) -> AsyncMongoClient[Any] | None:
+    if _active is not None and (mongo_uri is None or mongo_uri == _active.uri):
+        return _active.client
+    return None
 
 
 async def get_mongo_client(
@@ -90,12 +197,75 @@ async def init_db(
     database_name: str,
     models: Sequence[type[Document] | type[UnionDoc] | type[View] | str],
     mongo_uri: str,
-):
+    *,
+    vault: Any = None,
+    credentials: CredentialProvider | None = None,
+    on_auth_failure: Callable[[], bool] = reload_app,
+) -> AsyncMongoClient[Any]:
+    global _active
     from beanie import init_beanie
 
-    client = await get_mongo_client(mongo_uri)
-    db = client[database_name]
-    await init_beanie(db, document_models=models, recreate_views=True)
+    if _active is not None:
+        await close_db()
+
+    owns = credentials is None and vault is not None
+    provider: CredentialProvider | None = credentials
+    listener: _AuthFailureListener | None = None
+    client: AsyncMongoClient[Any] | None = None
+    try:
+        if provider is None and vault is not None:
+            provider = await asyncio.to_thread(
+                functools.partial(resolve_credentials, vault)
+            )
+        if provider is not None:
+            creds = await provider.get_credentials_async()
+            listener = _AuthFailureListener(provider, creds, on_auth_failure)
+            client = await get_mongo_client(
+                mongo_uri,
+                username=creds[0],
+                password=creds[1],
+                event_listeners=[listener],
+            )
+        else:
+            client = await get_mongo_client(mongo_uri)
+
+        db = client[database_name]
+        if models:
+            await init_beanie(db, document_models=models, recreate_views=True)
+    except BaseException:
+        if listener is not None:
+            await listener.cancel()
+        if client is not None:
+            with suppress(Exception):
+                await client.close()
+        if owns and provider is not None:
+            await provider.close()
+        raise
+
+    _active = _MongoState(
+        uri=mongo_uri,
+        client=client,
+        credentials=provider,
+        owns_credentials=owns,
+        listener=listener,
+    )
+    return client
+
+
+async def close_db() -> None:
+    global _active
+    state = _active
+    _active = None
+    if state is None:
+        return
+    if state.listener is not None:
+        await state.listener.cancel()
+    try:
+        with suppress(Exception):
+            await state.client.close()
+    finally:
+        if state.owns_credentials and state.credentials is not None:
+            await state.credentials.close()
 
 
 async def destroy_db(
