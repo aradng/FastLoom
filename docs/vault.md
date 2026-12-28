@@ -1,21 +1,21 @@
 # Secrets & Dynamic Credentials (HashiCorp Vault)
 
-Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) under `fastloom.vault` via the `vault` extra, designed first for the **Vault Agent TCP `api_proxy`** sidecar pattern so application containers hold zero Vault credentials.
+Fastloom integrates [HashiCorp Vault](https://www.vaultproject.io/) (`hvac`) under `fastloom.vault` via the `vault` extra, designed first for a sidecar **Vault Proxy / Vault Agent** (`api_proxy { use_auto_auth_token = "force" }`) so application containers hold zero Vault credentials.
 
 **Symbols at a glance**
 
-- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True`). Connection/auth fields use `EnvBackend`.
-- `fastloom.vault.lifehooks.VaultHandler` — `BoundSingleton` supporting tokenless Vault Agent TCP proxy (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret()` / `read_secret_cached()` / `write_secret()`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and auth fails; stays disabled silently when `VAULT_ADDR` is unset.
-- `fastloom.vault.lifehooks.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`) references in `tenants.yaml`, cached per path.
-- `fastloom.vault.db.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles.
-- `fastloom.vault.schemas.DatabaseCredentials` / `StaticDatabaseCredentials` — typed Pydantic models for dynamic and static rotated credentials.
+- `fastloom.vault.settings.VaultSettings` — `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_TOKEN_FILE`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`, `VAULT_APPROLE_MOUNT` (`approle`), `VAULT_NAMESPACE`, `VAULT_KV_MOUNT` (`secret`), `VAULT_SECRET_PATH`, `VAULT_DB_MOUNT` (`database`), `VAULT_VERIFY` (`True` or CA bundle path). Connection/auth fields use `EnvBackend` (empty env strings normalize to `None`).
+- `fastloom.vault.lifehooks.VaultHandler` — thread-safe `BoundSingleton` supporting tokenless Vault Proxy/Agent (`api_proxy` with `use_auto_auth_token = "force"`), `VAULT_TOKEN_FILE`, `VAULT_TOKEN`, and AppRole auth; KV v2 `read_secret(path, *, mount_point=None, version=None, cached=False)`; dynamic DB creds (`get_database_credentials()`, `renew_lease()`, `revoke_lease()`); and static rotated DB creds (`get_static_database_credentials()`). Fails fast when `VAULT_ADDR` is set and auth fails; stays disabled silently when `VAULT_ADDR` is unset.
+- `fastloom.vault.lifehooks.resolve_vault_refs` — resolves `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`, case-preserving) references in `tenants.yaml`, cached per path.
+- `fastloom.vault.db.VaultDatabaseLease` — background lease renewer and credential rotator for dynamic (`database/creds/<role>`) and static (`database/static-creds/<role>`) Vault database roles, with exponential retry backoff and an `on_rotate` hook.
+- `fastloom.vault.schemas.VaultRef`, `BaseDatabaseCredentials`, `VaultLease`, `DatabaseCredentials`, `StaticDatabaseCredentials` — typed Pydantic models validating Vault references, leases, and credentials at the boundary.
 
-## Setup (Vault Agent TCP proxy — recommended)
+## Setup (Vault Proxy sidecar — recommended)
 
-Run a `vault-agent` sidecar with AppRole `auto_auth` and `api_proxy`:
+Run a `vault proxy` (or `vault agent`) sidecar with AppRole `auto_auth` and `api_proxy`:
 
 ```hcl
-# vault-agent/agent.hcl
+# vault-proxy/proxy.hcl
 auto_auth {
   method "approle" {
     config = {
@@ -55,15 +55,14 @@ class Settings(BaseGeneralSettings, VaultSettings, PostgresSettings):
 
 ## Referencing secrets in `tenants.yaml`
 
-Keep non-secret config in `tenants.yaml` and point any secret value at its own Vault KV v2 path using `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`). Paths are cached per `VaultHandler` instance so multiple keys on the same path make a single request to `vault-agent`.
+Keep non-secret config in `tenants.yaml` and point any secret value at its own Vault KV v2 path using `vault://<path>#<key>` (with optional `?mount=<mount>&version=<int>` before `#<key>`). Paths are cached per `VaultHandler` instance so multiple keys on the same path make a single request to the sidecar.
 
 ```yaml
 # tenants.yaml (prod)
 default:
-  VAULT_ADDR: http://assistant-vault-agent:8200
-  VAULT_SECRET_PATH: assistant/prod            # optional bulk KV overlay
+  VAULT_ADDR: http://vault-proxy:8200
+  VAULT_SECRET_PATH: my-service/prod           # optional bulk KV overlay
   OPENAI_KEY: vault://shared/llm/prod#openai
-  CLICKHOUSE_DSN: vault://shared/clickhouse/prod#dsn
   LEGACY_TOKEN: vault://app/legacy?mount=kv-legacy&version=2#token
 ```
 
@@ -75,25 +74,21 @@ Set `POSTGRES_VAULT_ROLE` (and optionally `POSTGRES_VAULT_STATIC: true` for stat
 
 ```yaml
 default:
-  VAULT_ADDR: http://assistant-vault-agent:8200
-  POSTGRES_DSN: postgresql+asyncpg://postgres-prod.query.consul:5432/assistant
-  POSTGRES_VAULT_ROLE: postgres-assistant-prod
+  VAULT_ADDR: http://vault-proxy:8200
+  POSTGRES_DSN: postgresql+asyncpg://postgres:5432/my_service
+  POSTGRES_VAULT_ROLE: postgres-my-service-prod
 ```
 
-`PGManager` fetches credentials from Vault at startup, injects them on every new pool connection via SQLAlchemy's `do_connect` hook, renews/rotates them in the background during `PGManager.lifespan()`, and revokes the dynamic lease after `engine.dispose()` on shutdown.
+`PGManager` fetches credentials from Vault at startup, injects them on every new pool connection via SQLAlchemy's `do_connect` hook, renews/rotates them in the background during `PGManager.lifespan()` (calling `engine.dispose(close=False)` on rotation so idle pooled connections drain onto the new role), and revokes the dynamic lease after `engine.dispose()` on shutdown.
 
 Minimum Vault ACL policy for a service using KV v2 + dynamic Postgres creds:
 
 ```hcl
-path "secret/data/assistant/prod" {
+path "secret/data/my-service/prod" {
   capabilities = ["read"]
 }
 
-path "secret/data/shared/clickhouse/prod" {
-  capabilities = ["read"]
-}
-
-path "database/creds/postgres-assistant-prod" {
+path "database/creds/postgres-my-service-prod" {
   capabilities = ["read"]
 }
 
@@ -104,6 +99,10 @@ path "sys/leases/renew" {
 path "sys/leases/revoke" {
   capabilities = ["update"]
 }
+
+path "auth/token/lookup-self" {
+  capabilities = ["read"]
+}
 ```
 
 ## Runtime API
@@ -111,9 +110,9 @@ path "sys/leases/revoke" {
 ```python
 from fastloom.vault.lifehooks import VaultHandler
 
-secret = VaultHandler.read_secret("assistant/prod")
-creds = VaultHandler.get_database_credentials("postgres-assistant-prod")
-static_creds = VaultHandler.get_static_database_credentials("postgres-keep-remediator-prod")
-VaultHandler.renew_lease(creds.lease_id)
+secret = VaultHandler.read_secret("my-service/prod")
+creds = VaultHandler.get_database_credentials("postgres-my-service-prod")
+static_creds = VaultHandler.get_static_database_credentials("postgres-static-role")
+lease = VaultHandler.renew_lease(creds.lease_id)
 VaultHandler.revoke_lease(creds.lease_id)
 ```

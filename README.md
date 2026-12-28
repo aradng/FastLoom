@@ -9,7 +9,7 @@ Think of it as the glue for your stack: web, messaging, caching, DB, observabili
 ## Why Fastloom
 
 - No boilerplate: minimal scaffolding/templating; most wiring is handled inside the library.
-- Composable: opt into only what you need via extras (`fastapi`, `rabbit`, `kafka`, `mongo`, `redis`, `mcp`, `celery`, `openai`, `policy`).
+- Composable: opt into only what you need via extras (`fastapi`, `rabbit`, `kafka`, `mongo`, `postgres`, `redis`, `mcp`, `celery`, `openai`, `vault`, `policy`).
 - Pydantic-first: type-safe models, validators, and clear input/output contracts.
 - Multi-tenant by design: tenant context flows through DI and storage.
 - AuthN/Z via DI: OIDC token introspection and pluggable PDP (ABAC/RBAC/ReBAC) hooks.
@@ -135,6 +135,8 @@ See [docs/quickstart.md](docs/quickstart.md) for a fuller walkthrough.
     - Automatic app/DB/messaging/cache checks + system routes
 - MCP
     - Optional FastMCP mount with bearer auth forwarding
+- Secrets & Dynamic DB Credentials (HashiCorp Vault)
+    - Vault Proxy / Agent TCP sidecar integration, `vault://<path>#<key>` references in `tenants.yaml`, and zero-downtime Postgres credential rotation
 - Pydantic-native schemas and validators
     - Schema In/Out validation for request/response contracts
     - Common types and validators (`fastloom.types`)
@@ -153,6 +155,8 @@ Dive deeper in the docs below.
 - Auth → [docs/auth.md](docs/auth.md)
 - Policy (OPA route coverage) → [docs/policy.md](docs/policy.md)
 - DB (Mongo/Beanie) → [docs/db.md](docs/db.md)
+- DB (PostgreSQL/SQLAlchemy) → [docs/postgres.md](docs/postgres.md)
+- Vault (Secrets & Dynamic DB Creds) → [docs/vault.md](docs/vault.md)
 - Signals (Rabbit / Kafka) → [docs/signals.md](docs/signals.md)
 - Cache (Redis) → [docs/cache.md](docs/cache.md)
 - Healthchecks → [docs/healthcheck.md](docs/healthcheck.md)

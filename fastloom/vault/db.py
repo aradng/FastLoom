@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from fastloom.vault.lifehooks import VaultHandler
@@ -20,17 +22,24 @@ class VaultDatabaseLease:
         *,
         static: bool = False,
         mount_point: str | None = None,
+        on_rotate: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.role = role
         self.static = static
         self.mount_point = mount_point
+        self._on_rotate = on_rotate
         self._creds: DatabaseCredentials | StaticDatabaseCredentials = (
             self._fetch()
         )
         self._initial_ttl = (
-            self._creds.ttl
-            if isinstance(self._creds, StaticDatabaseCredentials)
-            else self._creds.lease_duration
+            self._creds.lease_duration
+            if isinstance(self._creds, DatabaseCredentials)
+            else 0
+        )
+        self._expires_at = time.monotonic() + (
+            self._creds.lease_duration
+            if isinstance(self._creds, DatabaseCredentials)
+            else self._creds.ttl
         )
         self._task: asyncio.Task[None] | None = None
 
@@ -66,41 +75,74 @@ class VaultDatabaseLease:
 
     async def revoke(self) -> None:
         if isinstance(self._creds, DatabaseCredentials):
-            with suppress(Exception):
+            try:
                 await asyncio.to_thread(
                     VaultHandler.revoke_lease, self._creds.lease_id
                 )
-
-    async def _refresh_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self._next_sleep())
-            try:
-                await self._step()
-            except asyncio.CancelledError:
-                raise
             except Exception:
-                logger.exception(
-                    "Vault credential refresh failed for role %s", self.role
+                logger.warning(
+                    "Vault lease revocation failed for role %s",
+                    self.role,
+                    exc_info=True,
                 )
 
-    def _next_sleep(self) -> float:
-        if isinstance(self._creds, StaticDatabaseCredentials):
-            return max(min(self._creds.ttl + 2, 3600), 5)
-        return max(int(self._creds.lease_duration * 0.7), 5)
+    def _retry_sleep(self, failures: int) -> float:
+        backoff = min(5.0 * (2 ** (failures - 1)), 60.0)
+        remaining = self._expires_at - time.monotonic() - 2.0
+        return max(min(backoff, remaining), 1.0)
+
+    async def _refresh_loop(self) -> None:
+        failures = 0
+        while True:
+            delay = (
+                self._creds.next_sleep()
+                if failures == 0
+                else self._retry_sleep(failures)
+            )
+            await asyncio.sleep(delay)
+            try:
+                await self._step()
+                failures = 0
+            except Exception:
+                failures += 1
+                logger.exception(
+                    "Vault credential refresh failed for role %s (attempt %d)",
+                    self.role,
+                    failures,
+                )
+
+    async def _notify_rotated(self) -> None:
+        if self._on_rotate is not None:
+            await self._on_rotate()
 
     async def _step(self) -> None:
         if isinstance(self._creds, StaticDatabaseCredentials):
-            self._creds = await asyncio.to_thread(self._fetch)
+            previous = (self._creds.username, self._creds.password)
+            fresh_static = await asyncio.to_thread(
+                VaultHandler.get_static_database_credentials,
+                self.role,
+                mount_point=self.mount_point,
+            )
+            self._creds = fresh_static
+            self._expires_at = time.monotonic() + fresh_static.ttl
+            if (fresh_static.username, fresh_static.password) != previous:
+                await self._notify_rotated()
             return
+
         if self._creds.renewable:
             try:
                 renewed = await asyncio.to_thread(
                     VaultHandler.renew_lease, self._creds.lease_id
                 )
-                duration = int(renewed.get("lease_duration", 0))
-                if duration >= max(self._initial_ttl // 2, 10):
+                if renewed.lease_duration >= max(self._initial_ttl // 2, 10):
                     self._creds = self._creds.model_copy(
-                        update={"lease_duration": duration}
+                        update={
+                            "lease_duration": renewed.lease_duration,
+                            "renewable": renewed.renewable,
+                        }
+                    )
+                    self._expires_at = (
+                        time.monotonic() + renewed.lease_duration
                     )
                     return
             except Exception:
@@ -109,7 +151,13 @@ class VaultDatabaseLease:
                     self.role,
                     exc_info=True,
                 )
-        fresh = await asyncio.to_thread(self._fetch)
+
+        fresh = await asyncio.to_thread(
+            VaultHandler.get_database_credentials,
+            self.role,
+            mount_point=self.mount_point,
+        )
         self._creds = fresh
-        if isinstance(fresh, DatabaseCredentials):
-            self._initial_ttl = fresh.lease_duration
+        self._initial_ttl = fresh.lease_duration
+        self._expires_at = time.monotonic() + fresh.lease_duration
+        await self._notify_rotated()

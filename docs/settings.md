@@ -187,4 +187,5 @@ These routes are mounted bare on `/` by default so the edge gateway cannot reach
 
 - [Conventions](conventions.md) — `TC` handle, `BoundSingleton` mechanics.
 - [Tenant](tenant.md) — per-tenant resolution, cache → Mongo → YAML.
+- [Vault](vault.md) — `VaultSettings`, `vault://<path>#<key>` references in `tenants.yaml`, and `VAULT_SECRET_PATH` overlay.
 - [Launcher](launcher.md) — when `Configs(...)` is constructed.

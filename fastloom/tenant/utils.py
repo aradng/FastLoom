@@ -25,6 +25,7 @@ else:
 
 
 from fastloom.meta import create_optional_model, optional_fieldinfo
+from fastloom.vault.lifehooks import resolve_vault_refs
 
 DEFAULT_CONFIG_KEY: str = "default"
 TENANT_FILE_NAME: str = "tenants.yaml"
@@ -118,22 +119,21 @@ def load_settings[T: BaseModel](
                 f"recieved: {type(config_stream)}"
             )
 
-    _default_config: dict[str, Any] = _loaded_configs.pop(
-        DEFAULT_CONFIG_KEY, {}
+    _default_config: dict[str, Any] = (
+        _loaded_configs.pop(DEFAULT_CONFIG_KEY, None) or {}
     )
-    if extra_defaults:
-        _default_config = _default_config | dict(extra_defaults)
     if resolve_vault:
-        from fastloom.vault.lifehooks import resolve_vault_refs
-
         _default_config = resolve_vault_refs(_default_config)
-        _loaded_configs = resolve_vault_refs(_loaded_configs)
+    if extra_defaults is not None:
+        _default_config = {**_default_config, **extra_defaults}
     if defaults_only:
         return {
             DEFAULT_CONFIG_KEY: settings_cls.model_validate(
                 _default_config, extra="allow"
             )
         }
+    if resolve_vault:
+        _loaded_configs = resolve_vault_refs(_loaded_configs)
     return (
         RootModel[dict[str, settings_cls]]  # ty: ignore[invalid-type-form]
         .model_validate(

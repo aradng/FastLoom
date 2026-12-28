@@ -170,20 +170,23 @@ class Configs(BoundSingleton, Generic[T, V]):
             self.tenant_schema.cache.Meta.model_key_prefix = "tenant_settings"
 
     def _setup_vault(self) -> dict[str, Any]:
-        if not (
-            HVAC_INSTALLED and issubclass(self.service_cls, VaultSettings)
-        ):
+        if not issubclass(self.service_cls, VaultSettings):
             return {}
         vault_settings = load_settings(
             VaultSettings, defaults_only=True, resolve_vault=False
         )[DEFAULT_CONFIG_KEY]
+        if vault_settings.VAULT_ADDR is not None and not HVAC_INSTALLED:
+            raise RuntimeError(
+                "VAULT_ADDR is set but hvac is not installed; "
+                "install fastloom[vault]"
+            )
         VaultHandler(vault_settings)
         if (
             VaultHandler.enabled
             and vault_settings.VAULT_SECRET_PATH is not None
         ):
-            return VaultHandler.read_secret_cached(
-                vault_settings.VAULT_SECRET_PATH
+            return VaultHandler.read_secret(
+                vault_settings.VAULT_SECRET_PATH, cached=True
             )
         return {}
 

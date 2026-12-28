@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, overload
 
 from fastloom.extras import HVAC_INSTALLED
 from fastloom.meta import BoundSingleton
 from fastloom.vault.schemas import (
     DatabaseCredentials,
     StaticDatabaseCredentials,
+    VaultLease,
     VaultRef,
 )
 from fastloom.vault.settings import VaultSettings
@@ -15,40 +17,47 @@ from fastloom.vault.settings import VaultSettings
 if TYPE_CHECKING or HVAC_INSTALLED:
     import hvac
 
-VAULT_URI_PREFIX = "vault://"
-
 
 class VaultHandler(BoundSingleton):
     enabled: bool = False
     client: hvac.Client
     settings: VaultSettings
     _secret_cache: dict[tuple[str, str, int | None], dict[str, Any]]
+    _lock: threading.Lock
 
     def __init__(self, settings: VaultSettings) -> None:
-        super().__init__()
         self.enabled = False
         self.settings = settings
         self._secret_cache = {}
+        self._lock = threading.Lock()
         if not HVAC_INSTALLED or settings.VAULT_ADDR is None:
+            super().__init__()
             return
         token = self._resolve_token(settings)
-        self.client = hvac.Client(
-            url=str(settings.VAULT_ADDR),
-            token=token,
+        verify: bool | str = (
+            str(settings.VAULT_VERIFY)
+            if isinstance(settings.VAULT_VERIFY, Path)
+            else settings.VAULT_VERIFY
+        )
+        # NOTE: pass token="" when unset so hvac does not fall back to
+        # ~/.vault-token; Vault Agent/Proxy with use_auto_auth_token="force"
+        # injects its own token on lookup_self().
+        client = hvac.Client(
+            url=settings.VAULT_ADDR,
+            token=token if token is not None else "",
             namespace=settings.VAULT_NAMESPACE,
-            verify=settings.VAULT_VERIFY,
+            verify=verify,
         )
         if token is None and settings.VAULT_ROLE_ID is not None:
-            self.client.auth.approle.login(
+            client.auth.approle.login(
                 role_id=settings.VAULT_ROLE_ID,
                 secret_id=settings.VAULT_SECRET_ID,
                 mount_point=settings.VAULT_APPROLE_MOUNT,
             )
-        # NOTE: lookup_self() sends the HTTP request even when token is None,
-        # so Vault Agent api_proxy (use_auto_auth_token = "force")
-        # authenticates without any token in the application process.
-        self.client.auth.token.lookup_self()
+        client.auth.token.lookup_self()
+        self.client = client
         self.enabled = True
+        super().__init__()
 
     @staticmethod
     def _resolve_token(settings: VaultSettings) -> str | None:
@@ -56,9 +65,18 @@ class VaultHandler(BoundSingleton):
             return settings.VAULT_TOKEN
         if settings.VAULT_TOKEN_FILE is not None:
             token = settings.VAULT_TOKEN_FILE.read_text().strip()
-            if token:
-                return token
+            if token == "":
+                raise ValueError(
+                    f"VAULT_TOKEN_FILE {settings.VAULT_TOKEN_FILE} is empty"
+                )
+            return token
         return None
+
+    @classmethod
+    def _require_client(cls) -> hvac.Client:
+        if cls._self is None or not cls.enabled:
+            raise RuntimeError("Vault is not enabled")
+        return cls.client
 
     @classmethod
     def read_secret(
@@ -67,61 +85,29 @@ class VaultHandler(BoundSingleton):
         *,
         mount_point: str | None = None,
         version: int | None = None,
+        cached: bool = False,
     ) -> dict[str, Any]:
-        response = cls.client.secrets.kv.v2.read_secret_version(
-            path=path,
-            version=version,
-            mount_point=(
-                mount_point
-                if mount_point is not None
-                else cls.settings.VAULT_KV_MOUNT
-            ),
-        )
-        return dict(response["data"]["data"])
-
-    @classmethod
-    def read_secret_cached(
-        cls,
-        path: str,
-        *,
-        mount_point: str | None = None,
-        version: int | None = None,
-    ) -> dict[str, Any]:
+        client = cls._require_client()
         resolved_mount = (
             mount_point
             if mount_point is not None
             else cls.settings.VAULT_KV_MOUNT
         )
         cache_key = (resolved_mount, path, version)
-        if cache_key not in cls._secret_cache:
-            cls._secret_cache[cache_key] = cls.read_secret(
-                path, mount_point=resolved_mount, version=version
+        with cls._lock:
+            if cached and cache_key in cls._secret_cache:
+                return dict(cls._secret_cache[cache_key])
+            data = dict(
+                client.secrets.kv.v2.read_secret_version(
+                    path=path,
+                    version=version,
+                    mount_point=resolved_mount,
+                    raise_on_deleted_version=True,
+                )["data"]["data"]
             )
-        return cls._secret_cache[cache_key]
-
-    @classmethod
-    def write_secret(
-        cls,
-        path: str,
-        secret: Mapping[str, Any],
-        *,
-        mount_point: str | None = None,
-    ) -> None:
-        resolved_mount = (
-            mount_point
-            if mount_point is not None
-            else cls.settings.VAULT_KV_MOUNT
-        )
-        cls.client.secrets.kv.v2.create_or_update_secret(
-            path=path,
-            secret=dict(secret),
-            mount_point=resolved_mount,
-        )
-        cls._secret_cache = {
-            k: v
-            for k, v in cls._secret_cache.items()
-            if (k[0], k[1]) != (resolved_mount, path)
-        }
+            if cached:
+                cls._secret_cache[cache_key] = data
+            return dict(data)
 
     @classmethod
     def get_database_credentials(
@@ -130,21 +116,18 @@ class VaultHandler(BoundSingleton):
         *,
         mount_point: str | None = None,
     ) -> DatabaseCredentials:
-        response = cls.client.secrets.database.generate_credentials(
-            name=role,
-            mount_point=(
-                mount_point
-                if mount_point is not None
-                else cls.settings.VAULT_DB_MOUNT
-            ),
+        client = cls._require_client()
+        resolved_mount = (
+            mount_point
+            if mount_point is not None
+            else cls.settings.VAULT_DB_MOUNT
         )
-        return DatabaseCredentials(
-            username=response["data"]["username"],
-            password=response["data"]["password"],
-            lease_id=response["lease_id"],
-            lease_duration=response["lease_duration"],
-            renewable=response["renewable"],
-        )
+        with cls._lock:
+            response = client.secrets.database.generate_credentials(
+                name=role,
+                mount_point=resolved_mount,
+            )
+        return DatabaseCredentials.model_validate(response | response["data"])
 
     @classmethod
     def get_static_database_credentials(
@@ -153,43 +136,45 @@ class VaultHandler(BoundSingleton):
         *,
         mount_point: str | None = None,
     ) -> StaticDatabaseCredentials:
-        response = cls.client.secrets.database.get_static_credentials(
-            name=role,
-            mount_point=(
-                mount_point
-                if mount_point is not None
-                else cls.settings.VAULT_DB_MOUNT
-            ),
+        client = cls._require_client()
+        resolved_mount = (
+            mount_point
+            if mount_point is not None
+            else cls.settings.VAULT_DB_MOUNT
         )
-        data = response["data"]
-        return StaticDatabaseCredentials(
-            username=data["username"],
-            password=data["password"],
-            rotation_period=data["rotation_period"],
-            ttl=data["ttl"],
-        )
+        with cls._lock:
+            response = client.secrets.database.get_static_credentials(
+                name=role,
+                mount_point=resolved_mount,
+            )
+        return StaticDatabaseCredentials.model_validate(response["data"])
 
     @classmethod
     def renew_lease(
         cls, lease_id: str, *, increment: int | None = None
-    ) -> dict[str, Any]:
-        return dict(
-            cls.client.sys.renew_lease(lease_id=lease_id, increment=increment)
-        )
+    ) -> VaultLease:
+        client = cls._require_client()
+        with cls._lock:
+            response = client.sys.renew_lease(
+                lease_id=lease_id, increment=increment
+            )
+        return VaultLease.model_validate(response)
 
     @classmethod
     def revoke_lease(cls, lease_id: str) -> None:
-        cls.client.sys.revoke_lease(lease_id=lease_id)
+        client = cls._require_client()
+        with cls._lock:
+            client.sys.revoke_lease(lease_id=lease_id)
 
 
 def _resolve_vault_uri(raw: str) -> Any:
-    ref = VaultRef.parse(raw)
+    ref = VaultRef.model_validate(raw)
     if not VaultHandler.enabled:
         raise RuntimeError(
             f"Cannot resolve {raw!r}: Vault is not configured (set VAULT_ADDR)"
         )
-    data = VaultHandler.read_secret_cached(
-        ref.path, mount_point=ref.mount, version=ref.version
+    data = VaultHandler.read_secret(
+        ref.path, mount_point=ref.mount, version=ref.version, cached=True
     )
     if ref.key not in data:
         raise KeyError(
@@ -198,8 +183,24 @@ def _resolve_vault_uri(raw: str) -> Any:
     return data[ref.key]
 
 
+@overload
+def resolve_vault_refs(value: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@overload
+def resolve_vault_refs(value: list[Any]) -> list[Any]: ...
+
+
+@overload
+def resolve_vault_refs(value: str) -> Any: ...
+
+
+@overload
+def resolve_vault_refs(value: Any) -> Any: ...
+
+
 def resolve_vault_refs(value: Any) -> Any:
-    if isinstance(value, str) and value.startswith(VAULT_URI_PREFIX):
+    if isinstance(value, str) and value.startswith("vault://"):
         return _resolve_vault_uri(value)
     if isinstance(value, dict):
         return {k: resolve_vault_refs(v) for k, v in value.items()}

@@ -17,6 +17,8 @@ This skill bundles the full fastloom documentation. When the user asks about a f
 | `TC[tenant]` / `TC.set`, cache→Mongo→YAML resolution, tenant dependency sources, `TenantMixin` | `docs/tenant.md` |
 | `JWTAuth` / `UserClaims`, IAM topology (Casdoor/Keycloak + sidecar), `/introspect` and `/acl` | `docs/auth.md` |
 | Beanie models, mixins (`CreatedUpdatedAtSchema`), `BasePaginationQuery`, `BaseDocumentSignal` | `docs/db.md` |
+| Async SQLAlchemy 2.0 (`SQLAlchemyManager`, `PGManager`, `PGSession`, `PostgresSettings`, healthcheck) | `docs/postgres.md` |
+| HashiCorp Vault (`VaultSettings`, `VaultHandler`, `vault://` refs, `VaultDatabaseLease`, Postgres rotation) | `docs/vault.md` |
 | `RabbitSubscriber` / `KafkaSubscriber`, publishers, subscribers, retry/backoff (DLX for Rabbit, ack_policy+jitter for Kafka), `init_streams` | `docs/signals.md` |
 | `RedisHandler`, `BaseCache` / `BaseTenantSettingCache`, `HostTenantMapping`, `RedisGuardGate` | `docs/cache.md` |
 | `init_healthcheck`, auto-registered checks, custom handlers | `docs/healthcheck.md` |
