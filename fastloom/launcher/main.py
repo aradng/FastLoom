@@ -15,9 +15,9 @@ from starlette.routing import Route
 from fastloom.cache.http import setup_http_cache
 from fastloom.cache.settings import RedisSettings
 from fastloom.constants import MCP_PATH
-from fastloom.db.sql.lifehooks import ch_lifespan, pg_lifespan
-from fastloom.db.sql.settings import ClickHouseSettings, PostgresSettings
-from fastloom.extras import CLICKHOUSE_INSTALLED, POSTGRES_INSTALLED
+from fastloom.db.sql.lifehooks import pg_lifespan
+from fastloom.db.sql.settings import PostgresSettings
+from fastloom.extras import POSTGRES_INSTALLED
 from fastloom.i18n.depends import get_language
 from fastloom.launcher.settings import LauncherSettings
 from fastloom.launcher.utils import (
@@ -67,10 +67,6 @@ def _lifespans(service_app: Any) -> list[Any]:
         Configs[PostgresSettings].general, PostgresSettings
     ):
         lifespans.append(pg_lifespan)
-    if CLICKHOUSE_INSTALLED and isinstance(
-        Configs[ClickHouseSettings].general, ClickHouseSettings
-    ):
-        lifespans.append(ch_lifespan)
     if isinstance(Configs[MCPSettings].general, MCPSettings):
         lifespans.append(mcp_lifespan)
     lifespans.append(service_app.lifespan_fn)

@@ -3,13 +3,13 @@ from __future__ import annotations
 from abc import abstractmethod
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self
 
 import logfire
 from pydantic import BaseModel
 from starlette.types import Lifespan
 
-from fastloom.db.sql.settings import ClickHouseSettings, PostgresSettings
+from fastloom.db.sql.settings import PostgresSettings
 from fastloom.extras import OTEL_SQLALCHEMY_INSTALLED, SQLALCHEMY_INSTALLED
 from fastloom.meta import BoundSingleton
 
@@ -20,21 +20,6 @@ if TYPE_CHECKING or SQLALCHEMY_INSTALLED:
         async_sessionmaker,
         create_async_engine,
     )
-
-
-def _patch_asynch_cursor() -> None:
-    from clickhouse_sqlalchemy.drivers.asynch.connector import (
-        AsyncAdapt_asynch_cursor,
-    )
-
-    if not hasattr(AsyncAdapt_asynch_cursor, "_async_soft_close"):
-
-        async def _async_soft_close(self: Any) -> None:
-            return None
-
-        cast(
-            Any, AsyncAdapt_asynch_cursor
-        )._async_soft_close = _async_soft_close
 
 
 class SQLAlchemyManager[T: BaseModel](BoundSingleton):
@@ -130,25 +115,3 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
         return self.engine
-
-
-class CHManager(SQLAlchemyManager[ClickHouseSettings]):
-    def get_engine(self) -> AsyncEngine:
-        if hasattr(self, "engine"):
-            return self.engine
-        _patch_asynch_cursor()
-        self.engine = create_async_engine(
-            self.settings.CLICKHOUSE_DSN,
-            echo=False,
-            pool_size=self.settings.CLICKHOUSE_POOL_SIZE,
-            max_overflow=self.settings.CLICKHOUSE_MAX_OVERFLOW,
-            pool_timeout=self.settings.CLICKHOUSE_POOL_TIMEOUT,
-            pool_recycle=self.settings.CLICKHOUSE_POOL_RECYCLE,
-            pool_pre_ping=self.settings.CLICKHOUSE_POOL_PRE_PING,
-        )
-        return self.engine
-
-    @classmethod
-    async def session(cls) -> AsyncGenerator[AsyncSession]:
-        async with cls._session_factory() as session:
-            yield session

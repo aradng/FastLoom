@@ -45,12 +45,9 @@ from fastloom.db.healthcheck import get_healthcheck as db_hc
 from fastloom.db.lifehooks import get_models, init_db
 from fastloom.db.settings import MongoSettings
 from fastloom.db.sql.healthcheck import (
-    get_clickhouse_healthcheck as ch_hc,
-)
-from fastloom.db.sql.healthcheck import (
     get_postgres_healthcheck as pg_hc,
 )
-from fastloom.db.sql.settings import ClickHouseSettings, PostgresSettings
+from fastloom.db.sql.settings import PostgresSettings
 from fastloom.healthcheck.handler import init_healthcheck
 from fastloom.i18n.base import CustomI18NException
 from fastloom.i18n.handler import i18n_exception_handler
@@ -98,7 +95,6 @@ class App(BaseModel):
     otel_sampling: logfire.SamplingOptions | None = None
     cache_healthcheck: bool = False
     postgres_healthcheck: bool = False
-    clickhouse_healthcheck: bool = False
 
     def load_routes(self, app: FastAPI) -> None:
         for router, prefix, name in self.routes:
@@ -133,10 +129,6 @@ class App(BaseModel):
         if self.postgres_healthcheck:
             handlers.append(
                 pg_hc(Configs[PostgresSettings].general.POSTGRES_DSN)
-            )
-        if self.clickhouse_healthcheck:
-            handlers.append(
-                ch_hc(Configs[ClickHouseSettings].general.CLICKHOUSE_DSN)
             )
         if self.models:
             handlers.append(db_hc(Configs[MongoSettings].general.MONGO_URI))
