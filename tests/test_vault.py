@@ -162,6 +162,13 @@ def test_vault_settings_validation_and_redaction(
     with pytest.raises(ValidationError):
         VaultSettings(VAULT_DB_MOUNT="")
     with pytest.raises(ValidationError):
+        VaultSettings(VAULT_RABBIT_MOUNT="")
+    with pytest.raises(ValidationError):
+        VaultSettings(VAULT_RABBIT_MOUNT="../sys")
+    assert VaultSettings(VAULT_RABBIT_MOUNT="/rmq/").VAULT_RABBIT_MOUNT == (
+        "rmq"
+    )
+    with pytest.raises(ValidationError):
         VaultSettings(VAULT_APPROLE_MOUNT="")
 
 
@@ -1440,3 +1447,8 @@ async def test_credential_registry_mro_and_vault_lease_protocol() -> None:
         assert await lease.on_auth_error("u1", "p1") == ("u2", "p2")
         await lease.close()
         client.sys.revoke_lease.assert_called_once_with(lease_id="l2")
+
+    with VaultHandler.unbound():
+        VaultHandler(VaultSettings())
+        with pytest.raises(RuntimeError, match="Vault is not enabled"):
+            VaultHandler.get_rabbitmq_credentials("rmq-role")

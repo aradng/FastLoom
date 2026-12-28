@@ -32,6 +32,7 @@ _AFFECTED_PREFIXES = (
 
 _MODULES = (
     "fastloom.credentials",
+    "fastloom.signals.rabbit.settings",
     "fastloom.signals.rabbit.depends",
     "fastloom.signals.rabbit.middlewares",
     "fastloom.signals.rabbit.healthcheck",
