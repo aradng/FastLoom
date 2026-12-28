@@ -100,7 +100,7 @@ def setup_brokers() -> None:
         logging.warning("Settings Does Not Inherit from KafkaSettings")
 
 
-def request_worker_reload() -> bool:
+def reload_app() -> bool:
     master_pid = os.environ.get("FASTLOOM_GRANIAN_PID")
     if not master_pid:
         return False
@@ -112,25 +112,6 @@ def request_worker_reload() -> bool:
         return False
     os.kill(pid, signal.SIGHUP)
     return True
-
-
-def reload_app():
-    import inspect
-    from pathlib import Path
-
-    from fastloom.launcher.settings import LauncherSettings
-    from fastloom.tenant.settings import Configs
-
-    Path(
-        next(
-            filter(
-                lambda x: __name__.split(".")[0] not in x.filename,
-                inspect.stack(),
-            )
-        ).filename
-    ).touch()
-    if not Configs[LauncherSettings].general.DEBUG:
-        os.kill(os.getppid(), signal.SIGHUP)
 
 
 def combine_lifespans[AppT](

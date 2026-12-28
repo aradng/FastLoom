@@ -129,7 +129,7 @@ default:
 Because PyMongo binds SCRAM credentials immutably per `AsyncMongoClient`, rotation relies on Granian's graceful worker respawning with zero polling, zero background timers, and zero Beanie monkey-patching:
 
 - **Proactive zero-downtime rotation:** Set `WORKERS_LIFETIME` in `LauncherSettings` below the Vault role TTL (e.g. `1800`s for a `1h` TTL). Granian rolls workers one by one—spawning the new worker with fresh Vault credentials, waiting `RESPAWN_INTERVAL` (`3.5`s default), then gracefully shutting down the old worker (which also rotates long-lived Kafka/RabbitMQ connections cleanly).
-- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) verify the lease via `provider.on_auth_error()` (`sys/leases/lookup`) and send `SIGHUP` to the Granian master (`request_worker_reload()`) only when Vault confirms the lease expired or was revoked.
+- **Out-of-band revocation:** Command auth failures (Mongo error codes `13` / `18`) verify the lease via `provider.on_auth_error()` (`sys/leases/lookup`) and send `SIGHUP` to the Granian master (`reload_app()`) only when Vault confirms the lease expired or was revoked.
 - **Healthcheck, transactions & shutdown:** `check_mongo_connection` and `MongoTransactionManager` reuse `MongoManager.client`, and `MongoManager.close()` (wired automatically via `App.close()`) closes the client and revokes owned Vault leases during worker shutdown.
 
 ## Dynamic RabbitMQ credentials (`RabbitSubscriber`)

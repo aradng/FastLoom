@@ -22,7 +22,7 @@ from fastloom.credentials import (
 from fastloom.db.lifehooks import get_mongo_client
 from fastloom.db.settings import MongoSettings
 from fastloom.extras import BEANIE_INSTALLED
-from fastloom.launcher.utils import request_worker_reload
+from fastloom.launcher.utils import reload_app
 from fastloom.meta import BoundSingleton
 
 if TYPE_CHECKING or BEANIE_INSTALLED:
@@ -83,7 +83,7 @@ class MongoManager(BoundSingleton):
         models: Sequence[MongoModel | str] = (),
         *,
         credentials: CredentialProvider | None = None,
-        on_auth_failure: Callable[[], bool] = request_worker_reload,
+        on_auth_failure: Callable[[], bool] = reload_app,
     ) -> MongoManager:
         if not BEANIE_INSTALLED:
             raise RuntimeError(
@@ -238,7 +238,7 @@ class MongoManager(BoundSingleton):
         models: Sequence[MongoModel | str] = (),
         *,
         credentials: CredentialProvider | None = None,
-        on_auth_failure: Callable[[], bool] = request_worker_reload,
+        on_auth_failure: Callable[[], bool] = reload_app,
     ) -> AsyncGenerator[MongoManager]:
         instance = await cls.start(
             settings,
@@ -258,7 +258,7 @@ class MongoManager(BoundSingleton):
         models: Sequence[MongoModel | str] = (),
         *,
         credentials: CredentialProvider | None = None,
-        on_auth_failure: Callable[[], bool] = request_worker_reload,
+        on_auth_failure: Callable[[], bool] = reload_app,
     ) -> Lifespan[Any]:
         @asynccontextmanager
         async def _lifespan(_app: Any) -> AsyncGenerator[None]:

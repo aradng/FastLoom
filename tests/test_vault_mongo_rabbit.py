@@ -26,7 +26,7 @@ from fastloom.db.manager import MongoManager, _AuthFailureListener
 from fastloom.db.settings import MongoSettings
 from fastloom.db.transactions import MongoTransactionManager, with_transaction
 from fastloom.launcher.settings import LauncherSettings
-from fastloom.launcher.utils import request_worker_reload
+from fastloom.launcher.utils import reload_app
 from fastloom.signals.rabbit.depends import (
     RabbitSubscriber,
     RabbitSubscriptable,
@@ -150,22 +150,22 @@ def test_mongo_rabbit_launcher_settings_and_credential_registry() -> None:
         resolve_credentials(object())
 
 
-def test_request_worker_reload_gating(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reload_app_gating(monkeypatch: pytest.MonkeyPatch) -> None:
     with patch("fastloom.launcher.utils.os.kill") as mock_kill:
-        assert request_worker_reload() is False
+        assert reload_app() is False
         mock_kill.assert_not_called()
 
         monkeypatch.setenv("FASTLOOM_GRANIAN_PID", "not-a-pid")
-        assert request_worker_reload() is False
+        assert reload_app() is False
         mock_kill.assert_not_called()
 
         monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(os.getppid() + 999))
-        assert request_worker_reload() is False
+        assert reload_app() is False
         mock_kill.assert_not_called()
 
         ppid = os.getppid()
         monkeypatch.setenv("FASTLOOM_GRANIAN_PID", str(ppid))
-        assert request_worker_reload() is True
+        assert reload_app() is True
         mock_kill.assert_called_once_with(ppid, signal.SIGHUP)
 
 

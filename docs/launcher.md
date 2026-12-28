@@ -11,7 +11,7 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 - `fastloom.launcher.utils.combine_lifespans` — compose multiple `Lifespan` context managers into one.
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
-- `fastloom.launcher.utils.reload_app` — touch the caller's source file to trigger live reload (or send `SIGHUP` when `DEBUG=False`).
+- `fastloom.launcher.utils.reload_app` — send `SIGHUP` to the Granian master process (gated by `FASTLOOM_GRANIAN_PID` so it is a safe no-op outside `launch`).
 
 ## Discovery contract
 
@@ -116,7 +116,7 @@ The system endpoints (`/tenant_schema`, `/tenant_settings`, `/reload`) are regis
 
 ## `reload_app`
 
-A helper used by the system `/reload` endpoint to trigger ASGI server reload from inside a request handler. Walks the call stack to find the first frame outside the library, touches that file, and (when not in `DEBUG`) sends `SIGHUP` to the parent process.
+Used by the system `/reload` endpoint and `MongoManager` auth-failure recovery to trigger a graceful Granian worker reload via `SIGHUP` (works in both `DEBUG=True` and `DEBUG=False`). Gated on `FASTLOOM_GRANIAN_PID == os.getppid()` so calling it outside `launch` (tests, scripts, Celery) returns `False` instead of terminating the parent process.
 
 ## Related
 
