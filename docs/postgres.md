@@ -7,6 +7,7 @@ Fastloom provides an async SQLAlchemy 2.0 foundation under `fastloom.db.sql` via
 - `fastloom.db.sql.PostgresSettings` — `POSTGRES_DSN`, `POSTGRES_POOL_SIZE` (5), `POSTGRES_MAX_OVERFLOW` (10), `POSTGRES_POOL_TIMEOUT` (30), `POSTGRES_POOL_RECYCLE` (1800), `POSTGRES_POOL_PRE_PING` (True).
 - `fastloom.db.sql.SQLAlchemyManager` — generic `BoundSingleton` base for any async SQLAlchemy engine with `lifespan(settings)`, `app_lifespan(settings)`, `session()` FastAPI dependency, `get_session()` context manager, `close()`, and Logfire SQLAlchemy commenter instrumentation.
 - `fastloom.db.sql.PGManager` / `pg_lifespan` — concrete `SQLAlchemyManager[PostgresSettings]`, wired into the launcher's composed lifespans automatically when `Settings` inherits `PostgresSettings`.
+- `fastloom.db.sql.PGSession` — `Annotated[AsyncSession, Depends(PGManager.session, scope="function")]` alias that commits and releases the DB connection before the HTTP response is sent.
 - `fastloom.db.sql.get_postgres_healthcheck` / `check_postgres_connection` — runs `SELECT 1` (reusing `PGManager` when bound); enabled via `App(postgres_healthcheck=True)`.
 
 ## Setup
@@ -30,26 +31,23 @@ from fastloom.launcher.schemas import App
 app = App(routes=routes, postgres_healthcheck=True)
 ```
 
-In routes, inject a transactional `AsyncSession` with `Depends(PGManager.session)`:
+In routes, inject a transactional `AsyncSession` with `PGSession` (commits and returns the connection to the pool when the endpoint returns, before streaming the response):
 
 ```python
-from typing import Annotated
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from fastloom.db.sql import PGManager
+from fastloom.db.sql import PGSession
 
 router = APIRouter()
 
 
 @router.get("/items")
-async def list_items(db: Annotated[AsyncSession, Depends(PGManager.session)]):
+async def list_items(db: PGSession):
     return (await db.execute(select(Item))).scalars().all()
 ```
 
-Outside routes (background tasks, consumers), use `async with PGManager.get_session() as db:`.
+For streaming responses that query while yielding, use `Annotated[AsyncSession, Depends(PGManager.session)]` (request scope). Outside routes (background tasks, consumers), use `async with PGManager.get_session() as db:`.
 
 ## Lifespan & custom engines
 

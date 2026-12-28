@@ -3,9 +3,10 @@ from __future__ import annotations
 from abc import abstractmethod
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 import logfire
+from fastapi import Depends
 from pydantic import BaseModel
 from starlette.types import Lifespan
 
@@ -115,3 +116,8 @@ class PGManager(SQLAlchemyManager[PostgresSettings]):
             pool_pre_ping=self.settings.POSTGRES_POOL_PRE_PING,
         )
         return self.engine
+
+
+type PGSession = Annotated[
+    AsyncSession, Depends(PGManager.session, scope="function")
+]
