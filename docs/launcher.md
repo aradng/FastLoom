@@ -7,7 +7,7 @@ The launcher orchestrates service startup. It discovers `app.py` and `settings.p
 - `fastloom.launcher.main.app()` — FastAPI factory used by the ASGI server (`factory=True`).
 - `fastloom.launcher.main.main()` — CLI entrypoint installed as `launch`; runs the ASGI server against the factory.
 - `fastloom.launcher.schemas.App` — declarative pydantic model your `app.py` exports.
-- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `LOOP`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`, `RESPAWN_INTERVAL`, `WORKERS_LIFETIME`.
+- `fastloom.launcher.settings.LauncherSettings` — `APP_HOST`, `APP_PORT`, `DEBUG`, `WORKERS`, `SETTINGS_PUBLIC`, `LOOP`, `HTTP_MODE`, `BACKLOG`, `BACKPRESSURE`, `ACCESS_LOG`, `RESPAWN_FAILED_WORKERS`, `RESPAWN_INTERVAL`, `WORKERS_LIFETIME`, `WORKERS_KILL_TIMEOUT`.
 - `fastloom.launcher.utils.combine_lifespans` — compose multiple `Lifespan` context managers into one.
 - `fastloom.launcher.utils.is_installed` — runtime check for optional dependencies; see `fastloom.extras` for the precomputed `X_INSTALLED` constants built on top of it.
 - `fastloom.launcher.utils.setup_brokers` — instruments and constructs `RabbitSubscriber`/`KafkaSubscriber` (in that order, before `get_app()`) based on which settings the service inherits.
@@ -107,7 +107,8 @@ class LauncherSettings(BaseModel):
     ACCESS_LOG: bool = False
     RESPAWN_FAILED_WORKERS: bool = False
     RESPAWN_INTERVAL: float = 3.5          # seconds between spawning a replacement worker and stopping the old one
-    WORKERS_LIFETIME: int | None = None    # rolling graceful worker respawn interval (seconds)
+    WORKERS_LIFETIME: int | None = None    # rolling graceful worker respawn interval (seconds, >= 60)
+    WORKERS_KILL_TIMEOUT: int | None = None  # max seconds to wait for graceful worker drain before force-kill
 ```
 
 `APP_HOST` reads the environment variable of the same name when it is set (the `EnvBackend` idiom from [settings.md](settings.md)), so a container can rebind without touching `tenants.yaml`.

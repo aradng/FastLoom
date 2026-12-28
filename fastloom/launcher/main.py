@@ -199,6 +199,7 @@ def main():
         ),
         respawn_interval=launcher_settings.RESPAWN_INTERVAL,
         workers_lifetime=launcher_settings.WORKERS_LIFETIME,
+        workers_kill_timeout=launcher_settings.WORKERS_KILL_TIMEOUT,
         reload=launcher_settings.DEBUG,
         factory=True,
     )

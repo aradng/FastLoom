@@ -120,13 +120,18 @@ def test_mongo_rabbit_launcher_settings_and_credential_registry() -> None:
     )
     assert VaultRoleConfig(role="mongo-role") == mongo_shorthand.MONGO_VAULT
 
-    launcher = LauncherSettings(WORKERS_LIFETIME=1800, RESPAWN_INTERVAL=5.0)
+    launcher = LauncherSettings(
+        WORKERS_LIFETIME=1800, RESPAWN_INTERVAL=5.0, WORKERS_KILL_TIMEOUT=15
+    )
     assert launcher.WORKERS_LIFETIME == 1800
     assert launcher.RESPAWN_INTERVAL == 5.0
+    assert launcher.WORKERS_KILL_TIMEOUT == 15
     with pytest.raises(ValidationError):
         LauncherSettings(WORKERS_LIFETIME=59)
     with pytest.raises(ValidationError):
         LauncherSettings(RESPAWN_INTERVAL=-1.0)
+    with pytest.raises(ValidationError):
+        LauncherSettings(WORKERS_KILL_TIMEOUT=0)
 
     rabbit_shorthand = RabbitmqSettings.model_validate(
         {
