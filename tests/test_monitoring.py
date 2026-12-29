@@ -195,6 +195,32 @@ def test_drop_mcp_client_errors_survives_a_cyclic_cause_chain():
     assert drop_mcp_client_errors(event, hint) is event
 
 
+def test_init_sentry_skips_incompatible_mcp_integration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sentry_sdk
+    from sentry_sdk.integrations import DidNotEnable
+    from sentry_sdk.integrations.mcp import MCPIntegration
+
+    import fastloom.monitoring as monitoring
+
+    def _reject_old_mcp() -> None:
+        raise DidNotEnable("Integration only supports mcp 2.0 or newer.")
+
+    monkeypatch.setattr(monitoring, "FASTMCP_INSTALLED", True)
+    monkeypatch.setattr(
+        MCPIntegration, "setup_once", staticmethod(_reject_old_mcp)
+    )
+
+    try:
+        monitoring.init_sentry("http://key@localhost:9999/1", "test")
+        client = sentry_sdk.get_client()
+        assert client.options["before_send"] is drop_mcp_client_errors
+        assert "mcp" not in client.integrations
+    finally:
+        sentry_sdk.init()
+
+
 def test_instruments_are_enum_members() -> None:
     assert Instruments.RABBIT in Instruments
     assert all(callable(instrument.value) for instrument in Instruments)

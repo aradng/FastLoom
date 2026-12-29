@@ -78,9 +78,9 @@ def init_sentry(dsn: AnyHttpUrl | str | None, environment: str):
         integrations.append(PydanticAIIntegration())
 
     if FASTMCP_INSTALLED:
-        from sentry_sdk.integrations.mcp import MCPIntegration
-
-        integrations.append(MCPIntegration())
+        # NOTE: rely on sentry_sdk's auto-enabling for MCPIntegration so older
+        # mcp versions (e.g. mcp 1.x with sentry-sdk 3.x) are skipped instead
+        # of crashing startup with DidNotEnable.
         before_send = drop_mcp_client_errors
     if dsn is None:
         return
