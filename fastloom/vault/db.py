@@ -189,6 +189,7 @@ class VaultDatabaseLease:
                 and self._creds.password == failed_password
             ):
                 return None
+            self._auth_retry_after = 0.0
             return self._creds.username, self._creds.password
 
     async def on_auth_error(
