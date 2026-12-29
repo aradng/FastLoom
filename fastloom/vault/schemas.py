@@ -46,11 +46,10 @@ VaultRole = Annotated[
 VaultMount = Annotated[str, AfterValidator(_validate_vault_mount)]
 
 
-class VaultRoleConfig(BaseModel):
+class DynamicVaultRoleConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: VaultRole
-    static: bool = False
     mount: VaultMount | None = None
 
     @model_validator(mode="before")
@@ -59,6 +58,10 @@ class VaultRoleConfig(BaseModel):
         if isinstance(value, str):
             return {"role": value}
         return value
+
+
+class VaultRoleConfig(DynamicVaultRoleConfig):
+    static: bool = False
 
 
 class VaultRef(BaseModel):
@@ -157,11 +160,11 @@ class StaticDatabaseCredentials(BaseDatabaseCredentials):
 
 
 def _build_vault_lease(
-    config: VaultRoleConfig, **kwargs: Any
+    config: DynamicVaultRoleConfig, **kwargs: Any
 ) -> CredentialProvider:
     from fastloom.vault.db import VaultDatabaseLease
 
     return VaultDatabaseLease(config, **kwargs)
 
 
-register_credential_factory(VaultRoleConfig, _build_vault_lease)
+register_credential_factory(DynamicVaultRoleConfig, _build_vault_lease)

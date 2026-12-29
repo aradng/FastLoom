@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from opentelemetry import trace
 
 from fastloom.constants import RABBIT_SCHEMA_URL
+from fastloom.credentials import CredentialProvider, resolve_credentials
 from fastloom.meta import BoundSingleton
 from fastloom.settings.base import MonitoringSettings
 from fastloom.signals.rabbit.middlewares import (
@@ -33,23 +36,82 @@ if TYPE_CHECKING:
         QuorumQueueArgs,
         StreamQueueArgs,
     )
+    from starlette.types import Lifespan
 
 logger = logging.getLogger(__name__)
 
 
-def get_rabbit_router(settings: RabbitmqSettings) -> RabbitRouter:
+def _make_credential_connection_class(
+    get_provider: Callable[[], Awaitable[CredentialProvider]],
+) -> type[AbstractRobustConnection]:
+    from aio_pika.exceptions import (
+        CONNECTION_EXCEPTIONS,
+        AMQPConnectionError,
+        AuthenticationError,
+        ProbableAuthenticationError,
+    )
+    from aio_pika.robust_connection import RobustConnection
+
+    class _CredentialRobustConnection(RobustConnection):
+        # NOTE: aio-pika calls this mangled hook on every connect/reconnect.
+        # Non-CONNECTION_EXCEPTIONS errors bypass RobustConnection's fail_fast
+        # handling and wedge broker.start() forever, so wrap them.
+        async def _RobustConnection__connect_transport(self) -> None:
+            try:
+                provider = await get_provider()
+                creds = await provider.get_credentials_async()
+            except CONNECTION_EXCEPTIONS:
+                raise
+            except Exception as exc:
+                raise AMQPConnectionError(
+                    f"Failed to acquire RabbitMQ credentials: {exc}"
+                ) from exc
+            self.url = self.url.with_user(creds[0]).with_password(creds[1])
+            try:
+                await super()._RobustConnection__connect_transport()  # ty: ignore[missing-attribute]
+            except (AuthenticationError, ProbableAuthenticationError):
+                try:
+                    refreshed = await provider.on_auth_error(*creds)
+                except CONNECTION_EXCEPTIONS:
+                    raise
+                except Exception as exc:
+                    raise AMQPConnectionError(
+                        f"Failed to refresh RabbitMQ credentials: {exc}"
+                    ) from exc
+                if refreshed is None:
+                    raise
+                self.url = self.url.with_user(refreshed[0]).with_password(
+                    refreshed[1]
+                )
+                await super()._RobustConnection__connect_transport()  # ty: ignore[missing-attribute]
+
+    return _CredentialRobustConnection
+
+
+def get_rabbit_router(
+    settings: RabbitmqSettings,
+    *,
+    connection_class: type[AbstractRobustConnection] | None = None,
+    lifespan: Lifespan[Any] | None = None,
+) -> RabbitRouter:
     # deferred: see docs/signals.md#ordering
     from faststream.rabbit.fastapi import RabbitRouter
 
-    return RabbitRouter(
+    router = RabbitRouter(
         settings.RABBIT_URI,
         schema_url=RABBIT_SCHEMA_URL,
+        lifespan=lifespan,
         middlewares=(
             RabbitPayloadTelemetryMiddleware(
                 tracer_provider=trace.get_tracer_provider()
             ),
         ),
     )
+    if connection_class is not None:
+        # NOTE: FastStream 0.7.x passes _connection_kwargs straight to
+        # aio_pika.connect_robust without exposing connection_class in __init__
+        router.broker._connection_kwargs["connection_class"] = connection_class
+    return router
 
 
 class RabbitSubscriptable(MonitoringSettings, RabbitmqSettings): ...
@@ -65,10 +127,17 @@ class RabbitSubscriber(BoundSingleton):
     _base_delay: int
     _max_delay: int
     _queue_prefix: str
+    _credentials: CredentialProvider | None
+    _owns_credentials: bool
+    _credentials_lock: asyncio.Lock | None
+    _credentials_lock_loop: asyncio.AbstractEventLoop | None
+    _closed: bool
+    _connection_class: type[AbstractRobustConnection] | None
 
     _topology_connection: ClassVar[AbstractRobustConnection | None] = None
     _topology_channel: ClassVar[AbstractRobustChannel | None] = None
-    _topology_lock: ClassVar[asyncio.Lock] = asyncio.Lock()
+    _topology_lock: ClassVar[asyncio.Lock | None] = None
+    _topology_lock_loop: ClassVar[asyncio.AbstractEventLoop | None] = None
 
     def __init__(
         self,
@@ -76,7 +145,9 @@ class RabbitSubscriber(BoundSingleton):
         base_delay: int = 5,
         max_delay: int = 3600 * 24,
         exceptions: list[type[Exception]] | None = None,
-    ):
+        *,
+        credentials: CredentialProvider | None = None,
+    ) -> None:
         """
         :param settings: settings object with
         RABBIT_URI, ENVIRONMENT, PROJECT_NAME
@@ -97,11 +168,26 @@ class RabbitSubscriber(BoundSingleton):
         from faststream import ExceptionMiddleware
         from faststream.rabbit import ExchangeType, RabbitExchange
 
-        super().__init__()
         self._settings = settings
+        self._credentials = credentials
+        self._owns_credentials = (
+            credentials is None and settings.RABBIT_VAULT is not None
+        )
+        self._credentials_lock = None
+        self._credentials_lock_loop = None
+        self._closed = False
+        self._connection_class = None
         if exceptions is None:
             exceptions = [Exception]
-        self.router = get_rabbit_router(self._settings)
+        if credentials is not None or settings.RABBIT_VAULT is not None:
+            self._connection_class = _make_credential_connection_class(
+                self._get_credentials
+            )
+        self.router = get_rabbit_router(
+            self._settings,
+            connection_class=self._connection_class,
+            lifespan=self._lifespan,
+        )
         self.exchange = RabbitExchange(
             name="amq.topic", type=ExchangeType.TOPIC, durable=True
         )
@@ -114,6 +200,97 @@ class RabbitSubscriber(BoundSingleton):
         self._queue_prefix = (
             f"{self._settings.ENVIRONMENT}_{self._settings.PROJECT_NAME}"
         )
+        super().__init__()
+
+    def _get_credentials_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if (
+            self._credentials_lock is None
+            or self._credentials_lock_loop is not loop
+        ):
+            self._credentials_lock = asyncio.Lock()
+            self._credentials_lock_loop = loop
+        return self._credentials_lock
+
+    @classmethod
+    def _get_topology_lock(cls) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if cls._topology_lock is None or cls._topology_lock_loop is not loop:
+            cls._topology_lock = asyncio.Lock()
+            cls._topology_lock_loop = loop
+        return cls._topology_lock
+
+    @asynccontextmanager
+    async def _lifespan(self, _app: Any) -> AsyncGenerator[None, None]:
+        self._closed = False
+        try:
+            yield
+        finally:
+            await self.close_resources()
+
+    async def _get_credentials(self) -> CredentialProvider:
+        from aio_pika.exceptions import AMQPConnectionError
+
+        if self._closed:
+            raise AMQPConnectionError("RabbitSubscriber is closed")
+        if self._credentials is not None:
+            return self._credentials
+        async with self._get_credentials_lock():
+            if self._closed:
+                raise AMQPConnectionError("RabbitSubscriber is closed")
+            if self._credentials is None:
+                vault_cfg = self._settings.RABBIT_VAULT
+                if vault_cfg is None:
+                    raise AMQPConnectionError(
+                        "RabbitMQ credentials are not configured"
+                    )
+                provider = await asyncio.to_thread(
+                    lambda: resolve_credentials(vault_cfg, engine="rabbitmq")
+                )
+                if self._closed:
+                    try:
+                        await provider.close()
+                    except Exception:
+                        logger.warning(
+                            "Failed to close discarded RabbitMQ credential "
+                            "provider",
+                            exc_info=True,
+                        )
+                    raise AMQPConnectionError("RabbitSubscriber is closed")
+                self._credentials = provider
+            return self._credentials
+
+    async def close_resources(self) -> None:
+        self._closed = True
+        # NOTE: FastStream 0.7.x StreamRouter._wrap_lifespan sets
+        # _lifespan_started=True and never resets it in broker.stop(), which
+        # would skip _start_broker() on subsequent lifespan cycles.
+        self.router._lifespan_started = False
+        cls = type(self)
+        async with cls._get_topology_lock():
+            channel = cls._topology_channel
+            cls._topology_channel = None
+            if channel is not None and not channel.is_closed:
+                with suppress(Exception):
+                    await channel.close()
+            connection = cls._topology_connection
+            cls._topology_connection = None
+            if connection is not None and not connection.is_closed:
+                with suppress(Exception):
+                    await connection.close()
+        async with self._get_credentials_lock():
+            provider = self._credentials
+            owns = self._owns_credentials
+            if owns and provider is not None:
+                self._credentials = None
+        if owns and provider is not None:
+            try:
+                await provider.close()
+            except Exception:
+                logger.warning(
+                    "Failed to close RabbitMQ credential provider",
+                    exc_info=True,
+                )
 
     @classmethod
     def _get_queue_name(cls, name: str) -> str:
@@ -140,13 +317,18 @@ class RabbitSubscriber(BoundSingleton):
     async def _get_topology_channel(cls) -> AbstractRobustChannel:
         import aio_pika
 
-        async with cls._topology_lock:
+        async with cls._get_topology_lock():
             if (
                 cls._topology_connection is None
                 or cls._topology_connection.is_closed
             ):
                 cls._topology_connection = await aio_pika.connect_robust(
-                    cls._settings.RABBIT_URI
+                    cls._settings.RABBIT_URI,
+                    connection_class=(
+                        cls._connection_class
+                        if cls._connection_class is not None
+                        else aio_pika.RobustConnection
+                    ),
                 )
                 cls._topology_channel = None
                 logging.warning("new topology connection established")
@@ -161,7 +343,7 @@ class RabbitSubscriber(BoundSingleton):
 
     @classmethod
     async def _reset_topology_channel(cls) -> None:
-        async with cls._topology_lock:
+        async with cls._get_topology_lock():
             if cls._topology_channel and not cls._topology_channel.is_closed:
                 await cls._topology_channel.close()
 
