@@ -30,6 +30,7 @@ class VaultDatabaseLease:
         *,
         engine: VaultSecretsEngine | str = VaultSecretsEngine.DATABASE,
         pool_recycle: int | None = None,
+        refresh_on_valid_lease: bool = False,
     ) -> None:
         resolved_engine = VaultSecretsEngine(engine)
         resolved: DynamicVaultRoleConfig = (
@@ -52,6 +53,7 @@ class VaultDatabaseLease:
         self.mount_point = resolved.mount
         self.engine = resolved_engine
         self._pool_recycle = pool_recycle
+        self._refresh_on_valid_lease = refresh_on_valid_lease
         self._lock = threading.Lock()
         self._expires_at = 0.0
         self._rotate_at = 0.0
@@ -159,6 +161,7 @@ class VaultDatabaseLease:
     def refresh_if_invalid(
         self, failed_username: str, failed_password: str
     ) -> Credentials | None:
+        stale_lease_id: str | None = None
         with self._lock:
             if (
                 self._creds.username != failed_username
@@ -172,10 +175,15 @@ class VaultDatabaseLease:
                 now + VaultHandler.settings.VAULT_DB_FAILURE_BACKOFF
             )
             try:
-                if isinstance(
-                    self._creds, DatabaseCredentials
-                ) and VaultHandler.is_lease_valid(self._creds.lease_id):
-                    return None
+                current = self._creds
+                lease_still_valid = isinstance(
+                    current, DatabaseCredentials
+                ) and VaultHandler.is_lease_valid(current.lease_id)
+                if lease_still_valid:
+                    if not self._refresh_on_valid_lease:
+                        return None
+                    assert isinstance(current, DatabaseCredentials)
+                    stale_lease_id = current.lease_id
                 self._fetch_and_record(keep_prior=False)
             except Exception:
                 logger.warning(
@@ -189,8 +197,22 @@ class VaultDatabaseLease:
                 and self._creds.password == failed_password
             ):
                 return None
-            self._auth_retry_after = 0.0
-            return self._creds.username, self._creds.password
+            if not lease_still_valid:
+                self._auth_retry_after = 0.0
+            new_creds: Credentials = (
+                self._creds.username,
+                self._creds.password,
+            )
+        if stale_lease_id is not None:
+            try:
+                VaultHandler.revoke_lease(stale_lease_id)
+            except Exception:
+                logger.warning(
+                    "Orphaned Vault lease revocation failed for role %s",
+                    self.role,
+                    exc_info=True,
+                )
+        return new_creds
 
     async def on_auth_error(
         self, failed_username: str, failed_password: str
