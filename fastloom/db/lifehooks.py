@@ -67,12 +67,10 @@ if TYPE_CHECKING or PYMONGO_INSTALLED:
         def succeeded(self, event: monitoring.CommandSucceededEvent) -> None:
             return
 
-        def failed(self, event: monitoring.CommandFailedEvent) -> None:
+        def trigger(self) -> None:
             if (
                 self._closed
                 or self._triggered
-                or not isinstance(event.failure, Mapping)
-                or event.failure.get("code") not in _MONGO_AUTH_ERROR_CODES
                 or (self._task is not None and not self._task.done())
             ):
                 return
@@ -80,6 +78,13 @@ if TYPE_CHECKING or PYMONGO_INSTALLED:
                 self._task = asyncio.get_running_loop().create_task(
                     self._recover()
                 )
+
+        def failed(self, event: monitoring.CommandFailedEvent) -> None:
+            if (
+                isinstance(event.failure, Mapping)
+                and event.failure.get("code") in _MONGO_AUTH_ERROR_CODES
+            ):
+                self.trigger()
 
         async def _recover(self) -> bool:
             if self._closed or self._triggered:
@@ -120,7 +125,6 @@ if TYPE_CHECKING or PYMONGO_INSTALLED:
 @dataclass
 class _MongoState:
     uri: str
-    database_name: str
     client: AsyncMongoClient[Any]
     credentials: CredentialProvider | None
     owns_credentials: bool
@@ -138,14 +142,14 @@ def get_active_mongo_client(
     return None
 
 
-def get_active_mongo_healthcheck_target(
+def get_active_mongo_healthcheck(
     mongo_uri: str | None = None,
-) -> tuple[AsyncMongoClient[Any], str | None] | None:
+) -> tuple[AsyncMongoClient[Any], Callable[[], None] | None] | None:
     if _active is not None and (mongo_uri is None or mongo_uri == _active.uri):
-        return (
-            _active.client,
-            _active.database_name if _active.credentials is not None else None,
+        on_unauthenticated = (
+            _active.listener.trigger if _active.listener is not None else None
         )
+        return _active.client, on_unauthenticated
     return None
 
 
@@ -268,7 +272,6 @@ async def init_db(
 
     _active = _MongoState(
         uri=mongo_uri,
-        database_name=database_name,
         client=client,
         credentials=provider,
         owns_credentials=owns,

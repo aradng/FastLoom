@@ -52,13 +52,15 @@ def _fake_mongo_client(label: str) -> MagicMock:
     client = MagicMock(name=f"mongo_client_{label}")
     client.label = label
     client.close = AsyncMock()
-    client.admin.command = AsyncMock(return_value={"ok": 1})
+    client.admin.command = AsyncMock(
+        return_value={
+            "ok": 1,
+            "authInfo": {"authenticatedUsers": [{"user": "u", "db": "admin"}]},
+        }
+    )
     client.drop_database = AsyncMock()
     db = MagicMock(name=f"mongo_db_{label}")
     db.label = label
-    db.command = AsyncMock(
-        return_value={"ok": 1, "cursor": {"firstBatch": []}}
-    )
     db.drop_collection = AsyncMock()
     db.__getitem__.side_effect = lambda name: SimpleNamespace(
         db=label, name=name
@@ -209,10 +211,30 @@ async def test_mongo_init_close_reuse_and_sighup_recovery(
         init_mock.assert_awaited_once()
 
         await check_mongo_connection(uri)
-        client1["app"].command.assert_awaited_once_with(
-            "listCollections", nameOnly=True, filter={"name": ""}
-        )
-        client1.admin.command.assert_not_awaited()
+        client1.admin.command.assert_awaited_once_with("connectionStatus")
+
+        # Dropped dynamic user: empty authenticatedUsers fails healthcheck
+        # and triggers auth-failure recovery
+        client1.admin.command.return_value = {
+            "ok": 1,
+            "authInfo": {"authenticatedUsers": []},
+        }
+        vault_client.sys.read_lease.return_value = {"data": {"id": "ml1"}}
+        with pytest.raises(
+            MongoConnectionError, match="no longer authenticated"
+        ):
+            await check_mongo_connection(uri)
+        listener = created[0][3][0]
+        assert isinstance(listener, _AuthFailureListener)
+        assert listener._task is not None
+        assert await listener._task is False
+        reload_hook.assert_not_called()
+        client1.admin.command.return_value = {
+            "ok": 1,
+            "authInfo": {
+                "authenticatedUsers": [{"user": "mu1", "db": "admin"}]
+            },
+        }
 
         # destroy_db reuses active client without closing it
         await destroy_db("app", [], uri, drop_database=True)
@@ -250,10 +272,12 @@ async def test_mongo_init_close_reuse_and_sighup_recovery(
             )
         )
         # Non-auth error code is ignored
+        listener._task = None
         listener.failed(_failed_event({"ok": 0, "code": 11000}))
         assert listener._task is None
 
         # Valid lease: unrelated code 13 must not trigger reload
+        now[0] = 1031.0
         vault_client.sys.read_lease.return_value = {"data": {"id": "ml1"}}
         listener.failed(_failed_event({"ok": 0, "code": 13}))
         assert listener._task is not None
@@ -261,7 +285,7 @@ async def test_mongo_init_close_reuse_and_sighup_recovery(
         reload_hook.assert_not_called()
 
         # Revoked lease: triggers one-shot reload
-        now[0] = 1031.0
+        now[0] = 1062.0
         vault_client.sys.read_lease.side_effect = InvalidRequest("revoked")
         listener.failed(_failed_event({"ok": 0, "code": 18}))
         assert listener._task is not None
@@ -396,7 +420,6 @@ async def test_mongo_healthcheck_and_transaction_error_paths(
     await init_db("app", [], "mongodb://plain:27017")
     await check_mongo_connection("mongodb://plain:27017")
     plain.admin.command.assert_awaited_once_with("ping")
-    plain["app"].command.assert_not_awaited()
     await close_db()
 
     with pytest.raises(RuntimeError, match="no mongo_uri"):
