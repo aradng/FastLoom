@@ -56,6 +56,9 @@ def _fake_mongo_client(label: str) -> MagicMock:
     client.drop_database = AsyncMock()
     db = MagicMock(name=f"mongo_db_{label}")
     db.label = label
+    db.command = AsyncMock(
+        return_value={"ok": 1, "cursor": {"firstBatch": []}}
+    )
     db.drop_collection = AsyncMock()
     db.__getitem__.side_effect = lambda name: SimpleNamespace(
         db=label, name=name
@@ -206,7 +209,10 @@ async def test_mongo_init_close_reuse_and_sighup_recovery(
         init_mock.assert_awaited_once()
 
         await check_mongo_connection(uri)
-        client1.admin.command.assert_awaited_once_with("ping")
+        client1["app"].command.assert_awaited_once_with(
+            "listCollections", nameOnly=True, filter={"name": ""}
+        )
+        client1.admin.command.assert_not_awaited()
 
         # destroy_db reuses active client without closing it
         await destroy_db("app", [], uri, drop_database=True)
@@ -381,6 +387,17 @@ async def test_mongo_healthcheck_and_transaction_error_paths(
 ) -> None:
     with pytest.raises(MongoConnectionError, match="no mongo_uri"):
         await check_mongo_connection()
+
+    plain = _fake_mongo_client("plain")
+    monkeypatch.setattr(
+        "fastloom.db.lifehooks.get_mongo_client",
+        AsyncMock(return_value=plain),
+    )
+    await init_db("app", [], "mongodb://plain:27017")
+    await check_mongo_connection("mongodb://plain:27017")
+    plain.admin.command.assert_awaited_once_with("ping")
+    plain["app"].command.assert_not_awaited()
+    await close_db()
 
     with pytest.raises(RuntimeError, match="no mongo_uri"):
         async with MongoTransactionManager():

@@ -120,6 +120,7 @@ if TYPE_CHECKING or PYMONGO_INSTALLED:
 @dataclass
 class _MongoState:
     uri: str
+    database_name: str
     client: AsyncMongoClient[Any]
     credentials: CredentialProvider | None
     owns_credentials: bool
@@ -134,6 +135,17 @@ def get_active_mongo_client(
 ) -> AsyncMongoClient[Any] | None:
     if _active is not None and (mongo_uri is None or mongo_uri == _active.uri):
         return _active.client
+    return None
+
+
+def get_active_mongo_healthcheck_target(
+    mongo_uri: str | None = None,
+) -> tuple[AsyncMongoClient[Any], str | None] | None:
+    if _active is not None and (mongo_uri is None or mongo_uri == _active.uri):
+        return (
+            _active.client,
+            _active.database_name if _active.credentials is not None else None,
+        )
     return None
 
 
@@ -256,6 +268,7 @@ async def init_db(
 
     _active = _MongoState(
         uri=mongo_uri,
+        database_name=database_name,
         client=client,
         credentials=provider,
         owns_credentials=owns,

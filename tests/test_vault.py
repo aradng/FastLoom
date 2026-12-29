@@ -993,18 +993,26 @@ async def test_vault_database_lease_refresh_if_invalid(
         assert lease.refresh_if_invalid("u1", "p1") == ("u2", "p2")
         assert client.secrets.database.generate_credentials.call_count == 2
 
-        # Vault lookup failure (e.g. network/403) logs warning & returns None
-        now[0] = 1062.0
+        # Immediate consecutive revocation of the newly minted lease (within
+        # VAULT_DB_FAILURE_BACKOFF) must NOT be blocked by the prior attempt.
+        now[0] = 1032.0
+        assert lease.refresh_if_invalid("u2", "p2") == ("u3", "p3")
+        assert client.secrets.database.generate_credentials.call_count == 3
+
+        # Vault lookup failure (e.g. network/403) logs warning & arms backoff
+        now[0] = 1033.0
         client.sys.read_lease.side_effect = RuntimeError("vault unreachable")
         with caplog.at_level("WARNING"):
-            assert lease.refresh_if_invalid("u2", "p2") is None
+            assert lease.refresh_if_invalid("u3", "p3") is None
         assert "verification/refresh failed" in caplog.text
-        assert client.secrets.database.generate_credentials.call_count == 2
+        # Inside backoff after failed lookup -> skips Vault lookup altogether
+        now[0] = 1040.0
+        calls_before = client.sys.read_lease.call_count
+        assert lease.refresh_if_invalid("u3", "p3") is None
+        assert client.sys.read_lease.call_count == calls_before
+        assert client.secrets.database.generate_credentials.call_count == 3
 
-        # Next cooldown refreshes; revoked l1/l2 dropped from _prior_leases
-        now[0] = 1093.0
-        client.sys.read_lease.side_effect = InvalidRequest("invalid lease")
-        assert lease.refresh_if_invalid("u2", "p2") == ("u3", "p3")
+        # Revoked l1/l2 dropped from _prior_leases; only active l3 is revoked
         revoked: list[str] = []
         client.sys.revoke_lease.side_effect = lambda lease_id: revoked.append(
             lease_id
@@ -1140,7 +1148,10 @@ async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
             assert cparams == {"user": "u2", "password": "p2"}
             assert mock_connect.call_count == 2
 
-            # 3) Connect error inside cooldown -> re-raises without Vault call
+            # 3) DB outage while newly rotated l2 is valid -> arms cooldown,
+            #    no mint, and subsequent error inside cooldown skips Vault
+            client.sys.read_lease.side_effect = None
+            client.sys.read_lease.return_value = {"data": {"id": "l2"}}
             with (
                 patch.object(
                     mgr.engine.sync_engine.dialect,
@@ -1156,6 +1167,23 @@ async def test_pg_manager_retries_once_when_vault_lease_revoked() -> None:
                     (),
                     {},
                 )
+            read_calls_after_arm = client.sys.read_lease.call_count
+            with (
+                patch.object(
+                    mgr.engine.sync_engine.dialect,
+                    "connect",
+                    side_effect=RuntimeError("still broken"),
+                ),
+                pytest.raises(RuntimeError, match="still broken"),
+            ):
+                await greenlet_spawn(
+                    do_connect_fn,
+                    mgr.engine.sync_engine.dialect,
+                    MagicMock(),
+                    (),
+                    {},
+                )
+            assert client.sys.read_lease.call_count == read_calls_after_arm
             assert client.secrets.database.generate_credentials.call_count == 2
 
 
