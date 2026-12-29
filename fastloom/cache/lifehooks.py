@@ -59,7 +59,9 @@ class RedisHandler(BoundSingleton):
         provider = (
             credentials
             if credentials is not None
-            else resolve_credentials(settings.REDIS_VAULT)
+            else resolve_credentials(
+                settings.REDIS_VAULT, refresh_on_valid_lease=True
+            )
         )
         self._credentials = provider
         self._owns_credentials = owns

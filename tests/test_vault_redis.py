@@ -303,6 +303,70 @@ async def test_connect_check_health_valid_lease_and_passthrough() -> None:
         )
 
 
+async def test_redis_restart_recovery_when_vault_lease_still_valid() -> None:
+    """Simulated Redis crash/restart: RAM ACL user vanishes while Vault still
+    considers the lease valid. With refresh_on_valid_lease=True, Redis mints a
+    fresh user, revokes the orphaned lease, and keeps backoff armed against
+    misconfigured-Redis storms."""
+    server = _MiniRespServer({("u1", "p1")})
+    await server.start()
+    now = [1000.0]
+    try:
+        with (
+            patch("fastloom.vault.lifehooks.hvac.Client") as mock_cls,
+            patch(
+                "fastloom.vault.db.time.monotonic", side_effect=lambda: now[0]
+            ),
+        ):
+            client = mock_cls.return_value
+            client.secrets.database.generate_credentials.side_effect = [
+                dyn_creds("u1", "p1", "l1"),
+                dyn_creds("u2", "p2", "l2"),
+                dyn_creds("u3", "p3", "l3"),
+            ]
+            client.sys.read_lease.return_value = {"data": {"id": "l1"}}
+            VaultHandler(
+                VaultSettings(
+                    VAULT_ADDR="http://vault-proxy:8200",
+                    VAULT_DB_FAILURE_BACKOFF=30.0,
+                )
+            )
+            lease = VaultDatabaseLease(
+                "redis-role", refresh_on_valid_lease=True
+            )
+            pool = build_credential_redis_pool(
+                f"redis://127.0.0.1:{server.port}/0", lease
+            )
+            redis = AsyncRedis(connection_pool=pool)
+            try:
+                assert await redis.ping() is True
+
+                # Redis restarts and loses RAM ACL u1, while Vault lease l1 is
+                # still valid; new dynamic user u2 works on Redis.
+                server.valid_creds = {("u2", "p2")}
+                await pool.disconnect()
+                assert await redis.ping() is True
+                assert server.auth_log[-2:] == [("u1", "p1"), ("u2", "p2")]
+                client.sys.revoke_lease.assert_called_once_with(lease_id="l1")
+
+                # Immediate WRONGPASS while still in 30s backoff (e.g. broken
+                # Redis config) does NOT storm Vault.
+                now[0] = 1005.0
+                server.valid_creds.clear()
+                await pool.disconnect()
+                with pytest.raises(AuthenticationError):
+                    await redis.ping()
+                assert (
+                    client.secrets.database.generate_credentials.call_count
+                    == 2
+                )
+            finally:
+                await redis.aclose()  # ty: ignore[missing-attribute]
+                await pool.aclose()  # ty: ignore[missing-attribute]
+    finally:
+        await server.stop()
+
+
 async def test_redis_handler_vault_lifecycle_static_di_and_failures() -> None:
     vault_settings = RedisSettings(
         REDIS_URL="redis://ignored:ignored@localhost:6379/0",
