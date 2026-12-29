@@ -36,6 +36,8 @@ _MODULES = (
     "fastloom.signals.rabbit.depends",
     "fastloom.signals.rabbit.middlewares",
     "fastloom.signals.rabbit.healthcheck",
+    "fastloom.signals.kafka.schemas",
+    "fastloom.signals.kafka.settings",
     "fastloom.signals.kafka.depends",
     "fastloom.signals.kafka.healthcheck",
     "fastloom.vault.settings",

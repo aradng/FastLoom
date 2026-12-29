@@ -15,9 +15,18 @@ from typing import (
 )
 
 from fastloom.constants import KAFKA_SCHEMA_URL
+from fastloom.extras import FASTSTREAM_INSTALLED
 from fastloom.meta import BoundSingleton
 from fastloom.observability.settings import ObservabilitySettings
-from fastloom.signals.kafka.settings import KafkaSettings, KafkaSubscriptable
+from fastloom.signals.kafka.schemas import (
+    KafkaSaslMechanism,
+    KafkaSaslSecurityConfig,
+    KafkaSecurityConfig,
+)
+from fastloom.signals.kafka.settings import (
+    KafkaSettings,
+    KafkaSubscriptable,
+)
 from fastloom.utils import exponential_backoff
 
 if TYPE_CHECKING:
@@ -26,6 +35,23 @@ if TYPE_CHECKING:
     from faststream.confluent.message import KafkaMessage
     from faststream.confluent.parser import AsyncConfluentParser
     from faststream.middlewares import AckPolicy
+
+if TYPE_CHECKING or FASTSTREAM_INSTALLED:
+    from faststream.security import (
+        BaseSecurity,
+        SASLPlaintext,
+        SASLScram256,
+        SASLScram512,
+    )
+
+    _SASL_CLASSES: dict[
+        KafkaSaslMechanism,
+        type[SASLPlaintext | SASLScram256 | SASLScram512],
+    ] = {
+        KafkaSaslMechanism.PLAIN: SASLPlaintext,
+        KafkaSaslMechanism.SCRAM_SHA_256: SASLScram256,
+        KafkaSaslMechanism.SCRAM_SHA_512: SASLScram512,
+    }
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +91,20 @@ def _telemetry_enabled(settings: KafkaSettings) -> bool:
     )
 
 
+def _build_kafka_security(
+    config: KafkaSecurityConfig | None,
+) -> BaseSecurity | None:
+    if config is None:
+        return None
+    if isinstance(config, KafkaSaslSecurityConfig):
+        return _SASL_CLASSES[config.mechanism](
+            username=config.username,
+            password=config.password,
+            use_ssl=config.use_ssl,
+        )
+    return BaseSecurity(use_ssl=True)
+
+
 def get_kafka_router(
     settings: KafkaSettings,
     middlewares: Sequence[BrokerMiddleware[Any, Any]] = (),
@@ -89,6 +129,7 @@ def get_kafka_router(
         acks=acks,
         enable_idempotence=enable_idempotence,
         allow_auto_create_topics=allow_auto_create_topics,
+        security=_build_kafka_security(settings.KAFKA_SECURITY),
         middlewares=(
             (KafkaTelemetryMiddleware(), *middlewares)
             if _telemetry_enabled(settings)

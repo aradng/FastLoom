@@ -1,9 +1,51 @@
-from typing import Any
+from enum import StrEnum
+from typing import Annotated, Any, Literal
 
-from pydantic import GetCoreSchemaHandler
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    StringConstraints,
+)
 from pydantic_core import core_schema
 
 from fastloom.types import HostPort
+
+
+def _reject_blank_password(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Password must not be blank")
+    return value
+
+
+class KafkaSaslMechanism(StrEnum):
+    PLAIN = "PLAIN"
+    SCRAM_SHA_256 = "SCRAM-SHA-256"
+    SCRAM_SHA_512 = "SCRAM-SHA-512"
+
+
+class KafkaSaslSecurityConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1)
+    ]
+    password: Annotated[str, AfterValidator(_reject_blank_password)] = Field(
+        min_length=1, repr=False
+    )
+    mechanism: KafkaSaslMechanism = KafkaSaslMechanism.SCRAM_SHA_512
+    use_ssl: bool = False
+
+
+class KafkaSslSecurityConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    use_ssl: Literal[True]
+
+
+type KafkaSecurityConfig = KafkaSaslSecurityConfig | KafkaSslSecurityConfig
 
 
 class KafkaBootstrapServers(str):

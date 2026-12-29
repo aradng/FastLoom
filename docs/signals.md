@@ -9,14 +9,14 @@ A separate, thinner singleton (`KafkaSubscriber`) wraps FastStream's confluent-k
 - `fastloom.signals.rabbit.depends.RabbitSubscriber` — singleton; classmethods `subscriber`, `publisher`, `multi_subscriber`, `multi_publisher`.
 - `fastloom.signals.rabbit.depends.RabbitSubscriptable` — settings composite (`MonitoringSettings + RabbitmqSettings`).
 - `fastloom.signals.rabbit.depends.get_rabbit_router` — bare router factory used internally.
-- `fastloom.signals.rabbit.settings.RabbitmqSettings` — `RABBIT_URI` (AMQP DSN), `RABBIT_VAULT` (`VaultRoleConfig | None`, default `None` — see [vault.md](vault.md)).
+- `fastloom.signals.rabbit.settings.RabbitmqSettings` — `RABBIT_URI` (AMQP DSN), `RABBIT_VAULT` (`DynamicVaultRoleConfig | None`, default `None` — see [vault.md](vault.md)).
 - `fastloom.signals.rabbit.healthcheck.get_healthcheck`, `check_rabbit_connection`.
 - `fastloom.signals.rabbit.middlewares.RabbitPayloadTelemetryMiddleware` — OTel span enrichment.
 - `fastloom.signals.lifehooks.init_signals`, `init_streams`.
 - `fastloom.signals.kafka.depends.KafkaSubscriber` — singleton; owns `router: KafkaRouter` only.
 - `fastloom.signals.kafka.depends.get_kafka_router` — bare router factory used internally.
-- `fastloom.signals.kafka.settings.KafkaSettings`, `KafkaSubscriptable` — `KAFKA_URI`.
-- `fastloom.signals.kafka.schemas.KafkaBootstrapServers` — the `KAFKA_URI` type; `.servers` gives the parsed `list[str]`.
+- `fastloom.signals.kafka.settings.KafkaSettings`, `KafkaSubscriptable` — `KAFKA_URI`, optional nested `KAFKA_SECURITY` (`KafkaSecurityConfig | None`; works with `vault://` KV refs in `tenants.yaml`).
+- `fastloom.signals.kafka.schemas.KafkaBootstrapServers`, `KafkaSaslMechanism`, `KafkaSaslSecurityConfig`, `KafkaSslSecurityConfig`, `KafkaSecurityConfig` — `KAFKA_URI` type (`.servers` gives the parsed `list[str]`) and strict SASL/SSL security union.
 - `fastloom.signals.kafka.healthcheck.get_healthcheck`, `check_kafka_connection`.
 
 ## Wiring
@@ -136,6 +136,18 @@ class Settings(KafkaSettings, RabbitmqSettings, ...):
 ```
 
 `KAFKA_URI` takes librdkafka's bare `host:port[,host:port]` bootstrap-server form. A `kafka://` prefix is accepted and stripped for convenience (`kafka://broker:9092` → `broker:9092`); malformed input raises a validation error rather than silently passing through.
+
+For authenticated or TLS-encrypted brokers, set `KAFKA_SECURITY` to either a SASL config (`username`, `password`, optional `mechanism`: `PLAIN` | `SCRAM-SHA-256` | `SCRAM-SHA-512` [default], optional `use_ssl`: `false`) or an SSL-only config (`use_ssl: true`). Empty or partial security objects are rejected rather than silently downgrading to `PLAINTEXT`. Credentials resolve `vault://` KV references in `tenants.yaml` like any other setting:
+
+```yaml
+default:
+  KAFKA_URI: kafka:9093
+  KAFKA_SECURITY:
+    username: vault://my-service/kafka#username
+    password: vault://my-service/kafka#password
+    mechanism: SCRAM-SHA-512
+    use_ssl: true
+```
 
 Unlike `RabbitSubscriber`, `KafkaSubscriber` is a **thin** wrapper — it only owns `router: KafkaRouter` construction. There's no exchange/queue-naming indirection to hide (Kafka has topics, not exchanges), so declare subscribers and publishers straight off the router:
 
