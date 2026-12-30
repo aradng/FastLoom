@@ -166,7 +166,9 @@ class Configs(BoundSingleton, Generic[T, V]):
         if isinstance(self.general, MonitoringSettings):
             cache_prefix = f"{self.general.PROJECT_NAME}:cache"
             rewrite_cache_meta(BaseCache, global_key_prefix=cache_prefix)
-            self.tenant_schema.cache.Meta.model_key_prefix = "tenant_settings"
+            rewrite_cache_meta(
+                self.tenant_schema.cache, model_key_prefix="tenant_settings"
+            )
 
     def _setup_vault(self) -> dict[str, Any]:
         if not issubclass(self.service_cls, VaultSettings):
