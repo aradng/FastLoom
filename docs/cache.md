@@ -38,7 +38,11 @@ Every key fastloom writes is `{PROJECT_NAME}:{category}:...` — colon-separated
 | `http` | HTTP response caching (`fastapi-redis-sdk`) — its own sibling namespace, not just another `cache` row, since it's a different subsystem with its own TTL/eviction-group model | `my_service:http:cache:{eviction_group}:{key}` |
 | `lock` | Coordination primitives that aren't cache at all (`RedisGuardGate`) | `my_service:lock:bootstrap` |
 
-`Configs._setup_redis()` sets `global_key_prefix = f"{PROJECT_NAME}:cache"` on `BaseCache`, `BaseTenantSettingCache`, `HostTenantMapping`, and the tenant-schema cache class — you don't need to (and shouldn't) put `PROJECT_NAME` in your own `model_key_prefix`; that field is for distinguishing cache *types* within the `cache` namespace, not for cross-service scoping.
+`Configs._setup_redis()` sets `global_key_prefix = f"{PROJECT_NAME}:cache"` on `BaseCache`, `BaseTenantSettingCache`, `HostTenantMapping`, and the tenant-schema cache class via `rewrite_cache_meta()` — you don't need to (and shouldn't) put `PROJECT_NAME` in your own `model_key_prefix`; that field is for distinguishing cache *types* within the `cache` namespace, not for cross-service scoping.
+
+Because `aredis_om` snapshots `Meta.global_key_prefix` and `Meta.index_name` onto each `JsonModel` subclass at class-definition time rather than looking them up dynamically:
+- `BaseCache.Meta.index_name` and `BaseTenantSettingCache.Meta.index_name` are cleared to `None` after class definition, so subclasses declaring `class Meta(BaseCache.Meta)` compute their own `<global_key_prefix>:<model_key_prefix>:index` instead of inheriting `cache:base:index`.
+- `rewrite_cache_meta()` recurses into every already-imported subclass (`HostTenantMapping`, `tenant_schema.cache`, and any service cache models imported before `Configs.__init__`) and recomputes `Meta.index_name` whenever `global_key_prefix` or `model_key_prefix` changes, ensuring `Migrator().run()` writes `<index_name>:hash` under `{PROJECT_NAME}:cache:*` (required under per-service Redis ACLs like `~{PROJECT_NAME}:*`).
 
 ## `RedisHandler`
 
